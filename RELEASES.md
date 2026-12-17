@@ -1,3 +1,10 @@
+## [1.2.2](https://github.com/gufranco/smsgg-media-player/compare/v1.2.1...v1.2.2) (2026-12-17)
+
+
+### Bug Fixes
+
+* **clips:** fetch sintel trailer from web archive ([a79f307](https://github.com/gufranco/smsgg-media-player/commit/a79f30708402f10a4ee60b5db29ab4436cdd1874))
+
 ## [1.2.1](https://github.com/gufranco/smsgg-media-player/compare/v1.2.0...v1.2.1) (2026-11-03)
 
 
