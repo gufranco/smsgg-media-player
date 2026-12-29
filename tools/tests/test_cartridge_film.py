@@ -1,3 +1,4 @@
+import argparse
 import json
 import logging
 import subprocess
@@ -8,7 +9,7 @@ import pytest
 from fmvcore.testing import seeded
 from lavfi import bake_only_argv, lavfi_clip
 
-from smsggmedia import bakereport, cartridge, dials, flags, limits, tune
+from smsggmedia import bakereport, cartridge, dials, flags, limits, psgsound, target, tune
 
 FAKE = seeded()
 FILM = FAKE.file_name(extension="mp4")
@@ -282,9 +283,7 @@ class TestMostMerged:
         assert result == [1]
 
 
-@pytest.fixture(scope="module")
-def sounded_clip(tmp_path_factory):
-    path = tmp_path_factory.mktemp("sounded") / "source.mp4"
+def with_sound(path: Path, *, late: float = 0.0) -> Path:
     subprocess.run(
         [
             "ffmpeg",
@@ -295,6 +294,8 @@ def sounded_clip(tmp_path_factory):
             "lavfi",
             "-i",
             "testsrc2=size=320x240:rate=30:duration=2",
+            "-itsoffset",
+            f"{late}",
             "-f",
             "lavfi",
             "-i",
@@ -310,7 +311,31 @@ def sounded_clip(tmp_path_factory):
     return path
 
 
+@pytest.fixture(scope="module")
+def sounded_clip(tmp_path_factory):
+    return with_sound(tmp_path_factory.mktemp("sounded") / "source.mp4")
+
+
+def is_heard(field: bytes) -> bool:
+    volumes = [byte & psgsound.LOW_NIBBLE for byte in field if byte & 0x90 == 0x90]
+    return any(volume != psgsound.MUTE for volume in volumes)
+
+
 class TestSound:
+    def test_a_sound_track_that_starts_late_is_heard_late(self, tmp_path):
+        # Arrange
+        film = with_sound(tmp_path / "late.mkv", late=0.5)
+        window = argparse.Namespace(
+            source=film, start=0.0, duration=1.0, target=target.MASTER_SYSTEM
+        )
+
+        # Act
+        writes, _ = cartridge._sound(window, [[b""] * 60], refresh_at=frozenset())
+
+        # Assert
+        first = next(at for at, field in enumerate(writes) if is_heard(field))
+        assert first == pytest.approx(30, abs=3)
+
     def test_a_film_with_a_soundtrack_bakes_psg_writes(self, sounded_clip, tmp_path):
         # Arrange
         argv = bake_only_argv(sounded_clip, tmp_path)

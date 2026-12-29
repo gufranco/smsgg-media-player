@@ -11,6 +11,7 @@ README under "Quality". This file carries the ones that cost time.
 
 ## Contents
 
+- [A late sound track stays late](#a-late-sound-track-stays-late)
 - [Tiles drawn by how they look](#tiles-drawn-by-how-they-look)
 - [Dither and judge by light](#dither-and-judge-by-light)
 - [One menu for the family](#one-menu-for-the-family)
@@ -36,6 +37,14 @@ README under "Quality". This file carries the ones that cost time.
 - [Four parameters checked against the conditions that changed](#four-parameters-checked-against-the-conditions-that-changed)
 - [The film was promising a frame rate it could not hold](#the-film-was-promising-a-frame-rate-it-could-not-hold)
 - [An unrolled loop that every check approved](#an-unrolled-loop-that-every-check-approved)
+
+## A late sound track stays late
+
+Many films start their sound a moment after the picture. The baker read the
+sound without that gap, so the whole soundtrack played early by the same
+amount. It now reads through the core's `sound.decode`, which fills the gap
+with silence. A film whose sound starts at 0.5 seconds measured 0.0 before
+and 0.5 after.
 
 ## Tiles drawn by how they look
 

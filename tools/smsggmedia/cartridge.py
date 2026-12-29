@@ -13,6 +13,7 @@ import numpy as np
 import numpy.typing as npt
 from fmvcore import ffmpeg
 from fmvcore.arguments import AUTO
+from fmvcore.sound import decode as decode_sound
 from fmvcore.traits import traits_of
 
 from smsggmedia import (
@@ -150,8 +151,12 @@ def _sound(
 ) -> tuple[list[bytes], list[int | None]]:
     count = sum(len(chunks) for chunks in fields)
     channels = psgpan.STEREO if args.target.stereo else psgsound.MONO
-    samples = psgsound.decode(
-        args.source, start=args.start, duration=args.duration, channels=channels
+    samples = decode_sound(
+        args.source,
+        start=args.start,
+        duration=args.duration,
+        rate=psgsound.DECODE_RATE,
+        channels=channels,
     )
     mixed = samples if samples.ndim == 1 else samples.mean(axis=1)
     writes = psgsound.synthesize(

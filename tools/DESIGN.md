@@ -990,6 +990,10 @@ rather than write it.
 
 Turn a soundtrack into the PSG register writes the player sends once a field.
 
+The soundtrack comes from the core's
+[`fmvcore/sound.py`](../fmv-core-python/fmvcore/sound.py), which keeps a sound
+track that starts after the picture on time.
+
 The PSG has three square-wave tone channels and a noise channel, each with a
 4-bit attenuator in 2 dB steps. Every field the module takes a 2,048-sample
 Hann window of the soundtrack at 22,050 Hz, centred on the field, and finds

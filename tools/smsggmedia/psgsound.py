@@ -1,13 +1,10 @@
 from __future__ import annotations
 
-import subprocess
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Final
 
 import numpy as np
 import numpy.typing as npt
-from fmvcore import ffmpeg
 
 from smsggmedia import console
 
@@ -54,38 +51,6 @@ Tone = tuple[float, float]
 class Voice:
     divider: int
     attenuation: int
-
-
-def decode(
-    path: Path,
-    *,
-    start: float,
-    duration: float | None,
-    rate: int = DECODE_RATE,
-    channels: int = MONO,
-) -> npt.NDArray[np.float32]:
-    window = ["-t", str(duration)] if duration is not None else []
-    command = [
-        ffmpeg.require_tool("ffmpeg"),
-        "-v",
-        "error",
-        "-ss",
-        str(start),
-        *window,
-        "-i",
-        str(path),
-        "-vn",
-        "-ac",
-        str(channels),
-        "-ar",
-        str(rate),
-        "-f",
-        "f32le",
-        "-",
-    ]
-    done = subprocess.run(command, capture_output=True, check=True)
-    samples = np.frombuffer(done.stdout, dtype=np.float32)
-    return samples if channels == MONO else samples.reshape(-1, channels)
 
 
 def synthesize(
