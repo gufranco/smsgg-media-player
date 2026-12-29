@@ -8,7 +8,7 @@ from typing import Final
 import numpy as np
 import numpy.typing as npt
 from fmvcore import colour
-from fmvcore import source as bar_analysis
+from fmvcore.traits import PLAIN, Traits
 
 from smsggmedia import bake, capture, frames, limits, pattern, stream, target
 
@@ -27,7 +27,7 @@ class Footage:
     start: float
     duration: float
     scaler: str = limits.DEFAULT_SCALER
-    bars: bar_analysis.Bars | None = None
+    traits: Traits = PLAIN
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,7 +126,7 @@ def decode_windows(
                 duration=window_duration,
                 scaler=footage.scaler,
                 denoise=denoise,
-                bars=footage.bars,
+                traits=footage.traits,
                 pixel_aspect=geometry.pixel_aspect,
             )
         )

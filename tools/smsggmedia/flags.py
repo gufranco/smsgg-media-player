@@ -6,6 +6,7 @@ from typing import Final
 
 from fmvcore import arguments, ffmpeg
 from fmvcore.arguments import AUTO
+from fmvcore.traits import PLAIN
 
 from smsggmedia import bake, limits, target
 
@@ -211,5 +212,5 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--bake-only", action="store_true", help="stop after the bake, before the ROM build"
     )
-    parser.set_defaults(bars=None, cues=[])
+    parser.set_defaults(traits=PLAIN, cues=[])
     return parser

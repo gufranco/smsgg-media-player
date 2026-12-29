@@ -7,6 +7,7 @@ from typing import Final
 
 import numpy as np
 from fmvcore import arguments, ffmpeg
+from fmvcore.traits import traits_of
 
 from smsggmedia import bake, cartridge, flags, limits, tune
 
@@ -227,10 +228,16 @@ def main(argv: list[str] | None = None) -> int:
         f"for a {args.duration:.0f}s window at {args.fps:g} fps"
     )
     footage = tune.Footage(
-        args.source, start=args.begin, duration=end - args.begin, scaler=args.scaler
+        args.source,
+        start=args.begin,
+        duration=end - args.begin,
+        scaler=args.scaler,
+        traits=traits_of(args.source, start=args.begin, duration=end - args.begin),
     )
     settings = tune.EncodeSettings(
-        cartridge.geometry_for(*flags.picture_size(args)),
+        cartridge.geometry_for(
+            *flags.picture_size(args), pixel_aspect=limits.PIXEL_ASPECT[args.target.name]
+        ),
         budget=limits.DEFAULT_BUDGET,
         cap=args.cap,
         reuse=args.reuse,

@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from fmvcore.testing import SEED
 
-from smsggmedia import bake, cartridge, output, replay, schedule, stream
+from smsggmedia import bake, bakereport, cartridge, output, replay, schedule, stream
 
 GEOMETRY = bake.Geometry(columns=8, rows=6, top_row=0)
 FPS = 10.0
@@ -115,7 +115,7 @@ class TestSeekPoints:
     def test_each_point_names_where_its_frame_starts(self, keyed):
         # Arrange
         timed, fields, packed, _ = keyed
-        result = cartridge.Baked(
+        result = bakereport.Baked(
             encoded=bake.Encoded(),
             fields=fields,
             decoded=FRAMES,
@@ -138,7 +138,7 @@ class TestSeekPoints:
     def test_the_field_of_a_point_counts_every_chunk_before_it(self, keyed):
         # Arrange
         timed, fields, packed, _ = keyed
-        result = cartridge.Baked(
+        result = bakereport.Baked(
             encoded=bake.Encoded(),
             fields=fields,
             decoded=FRAMES,

@@ -32,6 +32,7 @@ class Lattice:
     dither_by_light: bool = False
     palette_by_blur: bool = False
     migrate_entries: bool = False
+    dot_weight: float = 0.1
 
     def __post_init__(self) -> None:
         if self.levels < MIN_LEVELS or BYTE_MAX % (self.levels - 1):
@@ -187,7 +188,10 @@ def _oklab_table(levels: int, chroma_weight: float) -> npt.NDArray[np.float32]:
 
 
 MASTER_SYSTEM: Final = Lattice(
-    target.MASTER_SYSTEM.channel_levels, dither_by_light=True, palette_by_blur=True
+    target.MASTER_SYSTEM.channel_levels,
+    dither_by_light=True,
+    palette_by_blur=True,
+    dot_weight=0.01,
 )
 GAME_GEAR: Final = Lattice(target.GAME_GEAR.channel_levels, migrate_entries=True)
 _BY_TARGET: Final = {target.MASTER_SYSTEM.name: MASTER_SYSTEM, target.GAME_GEAR.name: GAME_GEAR}

@@ -7,14 +7,13 @@ from typing import Final
 
 import numpy as np
 import numpy.typing as npt
-from fmvcore import ffmpeg
-from fmvcore import source as source_mod
+from fmvcore import ffmpeg, stages
+from fmvcore.traits import PLAIN, Traits
 
 from smsggmedia import limits, pattern, smscolor
 
 CHANNELS: Final = smscolor.RGB_CHANNELS
 MAX_FRAMES: Final = math.ceil(limits.MAX_SOURCE_SECONDS * limits.NTSC_FIELD_HZ)
-SQUARE: Final = 1.0
 
 
 def decode(
@@ -27,8 +26,8 @@ def decode(
     duration: float | None = None,
     scaler: str = limits.DEFAULT_SCALER,
     denoise: float = 0.0,
-    bars: source_mod.Bars | None = None,
-    pixel_aspect: float = SQUARE,
+    traits: Traits = PLAIN,
+    pixel_aspect: float = ffmpeg.SQUARE,
 ) -> Iterator[npt.NDArray[np.uint8]]:
     _check_request(width=width, height=height, fps=fps, scaler=scaler)
     path = Path(source)
@@ -36,16 +35,16 @@ def decode(
         msg = f"no such source file: {path}"
         raise FileNotFoundError(msg)
 
-    stages = _stages(
+    chain = _stages(
         width=width,
         height=height,
         fps=fps,
         scaler=scaler,
         denoise=denoise,
-        bars=bars,
+        traits=traits,
         pixel_aspect=pixel_aspect,
     )
-    command = ffmpeg.frame_command(path, start=start, duration=duration, stages=stages)
+    command = ffmpeg.frame_command(path, start=start, duration=duration, stages=chain)
     yield from ffmpeg.stream_frames(
         command, path=path, shape=(height, width, CHANNELS), max_frames=MAX_FRAMES
     )
@@ -58,29 +57,17 @@ def _stages(
     fps: float,
     scaler: str,
     denoise: float,
-    bars: source_mod.Bars | None,
+    traits: Traits,
     pixel_aspect: float,
 ) -> list[str]:
     denoising = [f"hqdn3d={denoise}:{denoise}:{denoise * 2}:{denoise * 2}"] if denoise > 0.0 else []
-    cropping = ["crop={}:{}:{}:{}".format(*bars)] if bars is not None else []
     return [
-        *cropping,
+        *traits.opening(),
         f"fps={fps}",
         *denoising,
-        *_fill(width=width, height=height, scaler=scaler, pixel_aspect=pixel_aspect),
-    ]
-
-
-def _fill(*, width: int, height: int, scaler: str, pixel_aspect: float) -> list[str]:
-    if pixel_aspect == SQUARE:
-        return [
-            f"scale={width}:{height}:flags={scaler}:force_original_aspect_ratio=increase",
-            f"crop={width}:{height}",
-        ]
-    shown = width * pixel_aspect / height
-    return [
-        f"crop='min(iw,ih*{shown:.6f})':'min(ih,iw/{shown:.6f})'",
-        f"scale={width}:{height}:flags={scaler}",
+        *stages.filled(width, height, scaler=scaler, shape=pixel_aspect / traits.pixel_aspect),
+        "format=gbrp",
+        *([stages.settled_black()] if denoise > 0.0 else []),
     ]
 
 

@@ -12,6 +12,7 @@ import numpy as np
 from fmvcore import capture as core
 from fmvcore import colour
 from fmvcore.capture import Played
+from fmvcore.traits import traits_of
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -174,6 +175,7 @@ def decode_source(args: argparse.Namespace, played: Played, screen: Screen) -> n
                 start=args.start,
                 duration=seconds,
                 scaler=limits.DEFAULT_SCALER,
+                traits=traits_of(args.source, start=args.start, duration=seconds),
                 pixel_aspect=limits.PIXEL_ASPECT[args.target],
             )
         )

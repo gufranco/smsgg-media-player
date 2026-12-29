@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from smsggmedia import workingset
+from smsggmedia import pattern, workingset
 
 
 def patterns(values: list[int]) -> np.ndarray:
@@ -119,79 +119,6 @@ class TestAllocate:
 
         # Assert
         assert str(refused.value) == "patterns must be rows of 32 bytes, got (2, 16)"
-
-
-class TestMergeToCap:
-    def test_a_set_inside_the_cap_is_untouched(self):
-        # Arrange
-        tiles = np.zeros((3, 8, 8), dtype=np.uint8)
-        tiles[1] = 7
-        tiles[2] = 12
-
-        # Act
-        keep, mapping = workingset.merge_to_cap(tiles, cap=8)
-
-        # Assert
-        assert keep.shape[0] == 3
-        assert sorted(mapping.tolist()) == [0, 1, 2]
-
-    def test_a_set_above_the_cap_is_reduced_to_it(self):
-        # Arrange
-        rng = np.random.default_rng(3)
-        tiles = rng.integers(0, 16, size=(40, 8, 8), dtype=np.uint8)
-
-        # Act
-        keep, mapping = workingset.merge_to_cap(tiles, cap=10)
-
-        # Assert
-        assert keep.shape[0] == 10
-        assert int(mapping.max()) < 10
-
-    def test_every_tile_still_maps_somewhere(self):
-        # Arrange
-        rng = np.random.default_rng(4)
-        tiles = rng.integers(0, 16, size=(40, 8, 8), dtype=np.uint8)
-
-        # Act
-        _, mapping = workingset.merge_to_cap(tiles, cap=10)
-
-        # Assert
-        assert mapping.shape == (40,)
-        assert int(mapping.min()) >= 0
-
-    def test_identical_tiles_share_a_representative(self):
-        # Arrange
-        tiles = np.zeros((6, 8, 8), dtype=np.uint8)
-        tiles[3:] = 5
-
-        # Act
-        _, mapping = workingset.merge_to_cap(tiles, cap=4)
-
-        # Assert
-        assert mapping[0] == mapping[1] == mapping[2]
-        assert mapping[3] == mapping[4] == mapping[5]
-
-    def test_tiles_that_look_alike_keep_the_cap_and_all_join_the_first_representative(self):
-        # Arrange
-        tiles = np.stack([np.full((8, 8), level, dtype=np.uint8) for level in (1, 2, 3)])
-        features = np.zeros((3, 4), dtype=np.float64)
-
-        # Act
-        keep, mapping = workingset.merge_to_cap(tiles, cap=2, features=features)
-
-        # Assert
-        assert (keep.shape[0], mapping.tolist()) == (2, [0, 0, 0])
-
-    def test_a_cap_below_one_is_refused(self):
-        # Arrange
-        tiles = np.zeros((2, 8, 8), dtype=np.uint8)
-
-        # Act
-        with pytest.raises(ValueError) as refused:
-            workingset.merge_to_cap(tiles, cap=0)
-
-        # Assert
-        assert str(refused.value) == "a cap of at least one tile is required"
 
 
 class TestResidents:
@@ -349,17 +276,6 @@ class TestBookkeeping:
         # Assert
         assert result == 2
 
-    def test_merging_a_non_batch_is_refused(self):
-        # Arrange
-        tiles = np.zeros((8, 8), dtype=np.uint8)
-
-        # Act
-        with pytest.raises(ValueError) as refused:
-            workingset.merge_to_cap(tiles, cap=2)
-
-        # Assert
-        assert str(refused.value) == "tiles must be a batch of 2-D cells, got shape (8, 8)"
-
 
 class TestReservation:
     def test_a_reservation_larger_than_the_set_is_refused(self):
@@ -451,3 +367,79 @@ class TestAFrameNeverEvictsItsOwnPattern:
         # Assert
         assert result.slots.tolist() == [0, 1]
         assert result.uploads == [(1, fresh.tobytes())]
+
+
+class TestDrawnTiles:
+    def test_a_slot_draws_what_was_uploaded_until_it_is_redrawn(self):
+        # Arrange
+        cache = workingset.WorkingSet(capacity=4)
+        slot = int(cache.allocate(patterns([5]), referenced=set()).slots[0])
+
+        # Act
+        result = cache.payload_of(slot)
+
+        # Assert
+        assert result == patterns([5])[0].tobytes()
+
+    def test_a_redrawn_slot_shows_the_new_tile_and_is_still_found_by_the_plain_one(self):
+        # Arrange
+        cache = workingset.WorkingSet(capacity=4)
+        slot = int(cache.allocate(patterns([5]), referenced=set()).slots[0])
+        better = patterns([9])[0].tobytes()
+
+        # Act
+        cache.redraw(slot, better)
+
+        # Assert
+        again = cache.allocate(patterns([5]), referenced=set())
+        assert (cache.payload_of(slot), again.slots.tolist(), again.uploads) == (better, [slot], [])
+
+    def test_the_drawn_and_the_plain_tile_are_both_kept(self):
+        # Arrange
+        cache = workingset.WorkingSet(capacity=4)
+        slots = cache.allocate(patterns([5]), referenced=set()).slots
+        cache.redraw(int(slots[0]), patterns([9])[0].tobytes())
+
+        # Act
+        drawn, plain = cache.drawn(slots), cache.plain(slots)
+
+        # Assert
+        assert np.array_equal(drawn, pattern.unpack_patterns(patterns([9]))) is True
+        assert np.array_equal(plain, pattern.unpack_patterns(patterns([5]))) is True
+
+    def test_a_new_tile_in_a_redrawn_slot_starts_from_itself(self):
+        # Arrange
+        cache = workingset.WorkingSet(capacity=1)
+        cache.allocate(patterns([5]), referenced=set())
+        cache.redraw(0, patterns([9])[0].tobytes())
+
+        # Act
+        cache.allocate(patterns([7]), referenced=set())
+
+        # Assert
+        assert cache.payload_of(0) == patterns([7])[0].tobytes()
+
+    @pytest.mark.parametrize(("slot", "size"), [(1, 32), (0, 31)])
+    def test_an_empty_slot_or_a_short_tile_cannot_be_redrawn(self, slot, size):
+        # Arrange
+        cache = workingset.WorkingSet(capacity=4)
+        cache.allocate(patterns([5]), referenced=set())
+
+        # Act
+        with pytest.raises(ValueError) as refused:
+            cache.redraw(slot, bytes(size))
+
+        # Assert
+        assert str(refused.value) == f"slot {slot} cannot be redrawn with {size} bytes"
+
+    @pytest.mark.parametrize(("slot", "held"), [(0, True), (1, False), (4, False)])
+    def test_it_knows_which_slots_hold_a_tile(self, slot, held):
+        # Arrange
+        cache = workingset.WorkingSet(capacity=4)
+        cache.allocate(patterns([5]), referenced=set())
+
+        # Act
+        result = cache.holds(slot)
+
+        # Assert
+        assert result is held

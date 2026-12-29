@@ -122,7 +122,8 @@ def _entry_pixels(
     if entry & pattern.VFLIP_BIT:
         cell = cell[::-1, :]
     palette = table[1 if entry & pattern.PALETTE_BIT else 0]
-    return palette[cell]
+    pixels: npt.NDArray[np.uint8] = palette[cell]
+    return pixels
 
 
 def framing(
@@ -186,4 +187,10 @@ def frames_of(blob: bytes, *, bank_size: int = limits.BANK_BYTES) -> list[bytes]
             raise ValueError(unknown_kind(kind, pos))
         current += blob[pos : pos + size]
         pos += size
-    return chunks
+    return _without_padding(chunks)
+
+
+def _without_padding(chunks: list[bytes]) -> list[bytes]:
+    idle = bytes([stream.END_CHUNK])
+    last = max((index for index, chunk in enumerate(chunks) if chunk != idle), default=-1)
+    return chunks[: last + 1]

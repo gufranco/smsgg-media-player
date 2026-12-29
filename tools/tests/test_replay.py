@@ -309,10 +309,6 @@ class TestRenderFlips:
         assert np.array_equal(both, plain[::-1, ::-1]) is True
 
 
-def carried(chunks: list[bytes]) -> list[bytes]:
-    return [chunk for chunk in chunks if chunk != bytes([stream.END_CHUNK])]
-
-
 class TestFramesOf:
     def test_it_cuts_a_frame_out_of_a_packed_stream(self):
         # Arrange
@@ -323,7 +319,7 @@ class TestFramesOf:
         recovered = replay.frames_of(blob, bank_size=1 << 14)
 
         # Assert
-        assert carried(recovered) == carried(frame)
+        assert recovered == frame
 
     def test_a_frame_spanning_several_chunks_comes_back_whole(self):
         # Arrange
@@ -334,7 +330,7 @@ class TestFramesOf:
         recovered = replay.frames_of(blob, bank_size=1 << 14)
 
         # Assert
-        assert carried(recovered) == carried(frame)
+        assert recovered == frame
 
     def test_a_bank_marker_skips_to_the_next_bank(self):
         # Arrange
@@ -347,7 +343,7 @@ class TestFramesOf:
 
         # Assert
         assert banks >= 2
-        assert carried(recovered) == carried([c for f in frames for c in f])
+        assert recovered == [c for f in frames for c in f]
 
     def test_replaying_what_it_returns_reaches_the_same_vram(self):
         # Arrange
@@ -361,6 +357,28 @@ class TestFramesOf:
 
         # Assert
         assert list(m.vram[0x40:0x44]) == [9, 8, 7, 6]
+
+    def test_the_padding_after_the_film_is_not_read_as_fields(self):
+        # Arrange
+        frame = stream.encode_chunks([vram_write(0, bytes([1, 2, 3]))], budget=600)
+        packed = stream.pack_frames([frame, frame], bank_size=1 << 14)
+
+        # Act
+        recovered = replay.frames_of(packed.blob, bank_size=1 << 14)
+
+        # Assert
+        assert recovered == [*frame, *frame]
+
+    def test_an_idle_field_inside_the_film_is_kept(self):
+        # Arrange
+        frame = stream.pace(stream.encode_chunks([vram_write(0, bytes(3))], budget=600), fields=3)
+        packed = stream.pack_frames([frame, frame], bank_size=1 << 14)
+
+        # Act
+        recovered = replay.frames_of(packed.blob, bank_size=1 << 14)
+
+        # Assert
+        assert recovered == [*frame, *frame]
 
     def test_an_empty_stream_yields_no_chunks(self):
         # Arrange

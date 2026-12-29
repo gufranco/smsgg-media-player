@@ -71,4 +71,5 @@ def _grown(mask: Mask) -> Mask:
     height, width = mask.shape
     padded = np.pad(mask, 1)
     shifted = [padded[1 + dy : 1 + dy + height, 1 + dx : 1 + dx + width] for dy, dx in NEIGHBOURS]
-    return np.logical_or.reduce([mask, *shifted])
+    grown: Mask = np.logical_or.reduce([mask, *shifted])
+    return grown

@@ -8,7 +8,7 @@ import pytest
 from fmvcore.testing import seeded
 from lavfi import bake_only_argv, lavfi_clip
 
-from smsggmedia import cartridge, dials, flags, limits, tune
+from smsggmedia import bakereport, cartridge, dials, flags, limits, tune
 
 FAKE = seeded()
 FILM = FAKE.file_name(extension="mp4")
@@ -266,7 +266,7 @@ class TestMostMerged:
         per_frame = [4, 0, 9, 2, 7]
 
         # Act
-        result = cartridge.most_merged(per_frame)
+        result = bakereport.most_merged(per_frame)
 
         # Assert
         assert result == [2, 4, 0]
@@ -276,7 +276,7 @@ class TestMostMerged:
         per_frame = [0, 3, 0]
 
         # Act
-        result = cartridge.most_merged(per_frame)
+        result = bakereport.most_merged(per_frame)
 
         # Assert
         assert result == [1]

@@ -1,169 +1,119 @@
 import numpy as np
 import pytest
+from fmvcore import colour
 
-from smsggmedia import fidelity, lattice, palettes, pattern, workingset
+from smsggmedia import fidelity, lattice, palettes, pattern, sight, workingset
 
 CELL = pattern.TILE_PX
 
 
-def cells(*pictures: np.ndarray) -> np.ndarray:
-    return np.stack(pictures).reshape(len(pictures), -1).astype(np.float32)
-
-
-def checker(first: float, second: float, *, phase: int = 0) -> np.ndarray:
-    rows, columns = np.mgrid[0:CELL, 0:CELL]
-    pick = (rows + columns + phase) % 2 == 0
-    out = np.where(pick[..., None], first, second)
-    return np.repeat(out, 3, axis=2)
-
-
-class TestPerceivedCells:
-    def test_the_shape_is_kept(self):
+class TestSourceCells:
+    def test_each_cell_holds_its_own_pixels_in_oklab(self):
         # Arrange
-        features = cells(checker(0.2, 0.8), checker(0.4, 0.6))
+        frame = np.random.default_rng(2).integers(0, 256, (CELL, 2 * CELL, 3), dtype=np.uint8)
 
         # Act
-        result = fidelity.perceived_cells(features)
+        result = fidelity.source_cells(frame, 1.0)
 
         # Assert
-        assert result.shape == features.shape
+        wanted = colour.srgb_to_oklab(frame[:, CELL:].astype(np.float32) / 255.0)
+        assert np.array_equal(result[1], wanted) is True
 
-    def test_a_flat_cell_is_unchanged(self):
+    def test_the_chroma_weight_scales_colour_and_leaves_lightness(self):
         # Arrange
-        features = cells(np.full((CELL, CELL, 3), 0.5))
+        frame = np.random.default_rng(2).integers(0, 256, (CELL, CELL, 3), dtype=np.uint8)
+        plain = fidelity.source_cells(frame, 1.0)
 
         # Act
-        result = fidelity.perceived_cells(features)
+        result = fidelity.source_cells(frame, 2.0)
 
         # Assert
-        assert np.allclose(result, features)
-
-    def test_two_phases_of_one_dither_end_up_close(self):
-        # Arrange
-        plain = cells(checker(0.2, 0.8), checker(0.2, 0.8, phase=1))
-        before = float(np.abs(plain[0] - plain[1]).mean())
-
-        # Act
-        result = fidelity.perceived_cells(plain)
-
-        # Assert
-        after = float(np.abs(result[0] - result[1]).mean())
-        assert after < before / 4
-
-    def test_a_dither_stays_apart_from_a_different_colour(self):
-        # Arrange
-        features = cells(checker(0.2, 0.8), np.full((CELL, CELL, 3), 0.9))
-
-        # Act
-        result = fidelity.perceived_cells(features)
-
-        # Assert
-        assert float(np.abs(result[0] - result[1]).mean()) > 0.3
-
-    def test_rows_that_are_not_whole_cells_are_refused(self):
-        # Arrange
-        features = np.zeros((2, 10), dtype=np.float32)
-
-        # Act
-        with pytest.raises(ValueError) as refused:
-            fidelity.perceived_cells(features)
-
-        # Assert
-        assert str(refused.value) == "features must be whole cells of 192 values, got shape (2, 10)"
+        assert result == pytest.approx(plain * np.array([1.0, 2.0, 2.0]))
 
 
-def two_cells(shown: list[int]) -> dict[str, object]:
+RED, WHITE = 0x03, 0x3F
+
+
+def scene(own: tuple[int, int], resident: tuple[int, int]):
+    cram = np.zeros(32, dtype=np.uint16)
+    cram[1], cram[2] = RED, WHITE
+    tiles = np.stack([np.full((CELL, CELL), index, dtype=np.uint8) for index in own])
     fitted = palettes.FramePalettes(
-        cram=np.zeros(32, dtype=np.uint8),
-        choice=np.zeros(2, dtype=np.uint8),
-        indices=np.zeros((2, 8, 8), dtype=np.uint8),
-        rows=1,
-        columns=2,
+        cram=cram, choice=np.zeros(2, dtype=np.uint8), indices=tiles, rows=1, columns=2
     )
-    return {
-        "fitted": fitted,
-        "lab": lattice.MASTER_SYSTEM.oklab(),
-        "slots": np.array([1, 4], dtype=np.int32),
-        "data": np.zeros((2, pattern.PATTERN_BYTES), dtype=np.uint8),
-        "shown_slot": np.array(shown, dtype=np.int32),
-        "flips": (np.zeros(2, dtype=np.bool_), np.zeros(2, dtype=np.bool_)),
-    }
+    cache = workingset.WorkingSet(capacity=8, reserved=1)
+    held = np.stack([np.full((CELL, CELL), index, dtype=np.uint8) for index in resident])
+    slots = cache.allocate(pattern.pack_patterns(held), referenced=set()).slots
+    return fitted, cache, slots
 
 
-class TestWhatACellShows:
-    def test_resident_slots_are_scored(self):
+def measured(fitted, cache, slots) -> tuple[float, float]:
+    frame = fitted.render()
+    return fidelity.displayed_error(
+        fidelity.source_cells(frame, 1.0),
+        sight.of_frame(frame),
+        fitted,
+        shown_slot=slots,
+        cache=cache,
+        chroma_weight=1.0,
+    )
+
+
+class TestDisplayedError:
+    def test_a_frame_showing_its_own_tiles_has_no_error(self):
         # Arrange
-        arguments = two_cells([4, 1])
+        fitted, cache, slots = scene((1, 2), (1, 2))
 
         # Act
-        shown = fidelity._shown_cells(**arguments)
+        result = measured(fitted, cache, slots)
 
         # Assert
-        assert shown.shape == (2, pattern.TILE_PX, pattern.TILE_PX, 3)
+        assert result == pytest.approx((0.0, 0.0), abs=1e-9)
 
-    @pytest.mark.parametrize("slot", [2, 9])
+    def test_a_wrong_tile_costs_the_distance_between_the_two_colours(self):
+        # Arrange
+        fitted, cache, slots = scene((1, 2), (1, 2))
+        wrong = slots[[0, 0]]
+
+        # Act
+        result = measured(fitted, cache, wrong)
+
+        # Assert
+        lab = lattice.MASTER_SYSTEM.oklab().astype(np.float64)
+        gap = float(((lab[RED] - lab[WHITE]) ** 2).sum()) / 2.0
+        assert result == pytest.approx((gap, gap), rel=1e-5)
+
+    def test_it_scores_the_tile_a_slot_draws_not_the_one_it_was_made_from(self):
+        # Arrange
+        fitted, cache, slots = scene((1, 2), (1, 2))
+        cache.redraw(int(slots[1]), cache.payload_of(int(slots[0])))
+
+        # Act
+        result = measured(fitted, cache, slots)
+
+        # Assert
+        assert result[1] > 0.0
+
+    def test_a_cell_nothing_was_placed_in_counts_as_black(self):
+        # Arrange
+        fitted, cache, slots = scene((0, 2), (1, 2))
+        unplaced = np.array([workingset.UNPLACED, slots[1]], dtype=np.int32)
+
+        # Act
+        result = measured(fitted, cache, unplaced)
+
+        # Assert
+        assert result == pytest.approx((0.0, 0.0), abs=1e-9)
+
+    @pytest.mark.parametrize("slot", [5, 9])
     def test_a_slot_with_no_resident_pattern_is_refused(self, slot):
         # Arrange
-        arguments = two_cells([1, slot])
+        fitted, cache, slots = scene((1, 2), (1, 2))
+        shown = np.array([slots[0], slot], dtype=np.int32)
 
         # Act
         with pytest.raises(ValueError) as refused:
-            fidelity._shown_cells(**arguments)
+            measured(fitted, cache, shown)
 
         # Assert
         assert str(refused.value) == f"cell 1 shows slot {slot}, which holds no resident pattern"
-
-
-def patterned(shown: list[int]) -> dict[str, object]:
-    arguments = two_cells(shown)
-    fitted = arguments["fitted"]
-    arguments["fitted"] = palettes.FramePalettes(
-        cram=np.arange(32, dtype=np.uint16),
-        choice=fitted.choice,
-        indices=fitted.indices,
-        rows=fitted.rows,
-        columns=fitted.columns,
-    )
-    arguments["data"] = np.random.default_rng(7).integers(
-        0, 256, (2, pattern.PATTERN_BYTES), dtype=np.uint8
-    )
-    return arguments
-
-
-class TestFlippedCells:
-    @pytest.mark.parametrize(("which", "axis"), [(0, 1), (1, 0)])
-    def test_a_flipped_cell_shows_its_tile_mirrored(self, which, axis):
-        # Arrange
-        plain = fidelity._shown_cells(**patterned([1, 4]))
-        arguments = patterned([1, 4])
-        flips = [np.zeros(2, dtype=np.bool_), np.zeros(2, dtype=np.bool_)]
-        flips[which][1] = True
-        arguments["flips"] = (flips[0], flips[1])
-
-        # Act
-        shown = fidelity._shown_cells(**arguments)
-
-        # Assert
-        assert np.array_equal(shown[1], np.flip(plain[1], axis=axis))
-
-
-class TestNothingResident:
-    def test_a_frame_with_no_resident_pattern_cannot_be_scored(self):
-        # Arrange
-        arguments = two_cells([1, 4])
-        cache = workingset.WorkingSet(capacity=8, reserved=1)
-
-        # Act
-        with pytest.raises(ValueError) as refused:
-            fidelity.displayed_error(
-                np.zeros((8, 16, 3), dtype=np.uint8),
-                arguments["fitted"],
-                shown_slot=arguments["shown_slot"],
-                cache=cache,
-                chroma_weight=1.0,
-                flips=arguments["flips"],
-                floor=np.zeros((2, 192), dtype=np.float32),
-            )
-
-        # Assert
-        assert str(refused.value) == "no pattern is resident, so nothing on screen can be scored"

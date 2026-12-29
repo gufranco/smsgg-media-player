@@ -1,7 +1,6 @@
 import numpy as np
-from fmvcore import colour
 
-from smsggmedia import bake, console, limits, palettes, replay, stream
+from smsggmedia import bake, console, limits, palettes, replay, sight, stream
 
 
 def gradient_frame(height: int, width: int, shift: int = 0) -> np.ndarray:
@@ -44,10 +43,10 @@ def replayed_working_set(
             ordered_dither=limits.DEFAULT_DITHER,
         )
         kept = fitted.cram
-        floor = fitted.render()
-        a = colour.srgb_to_oklab(shown.astype(np.float32) / 255.0)
-        b = colour.srgb_to_oklab(floor.astype(np.float32) / 255.0)
-        measured.append(float(((a - b) ** 2).sum(axis=-1).mean()))
+        source = sight.of_frame(frames[index]).seen
+        drawn = sight.distance(sight.of_frame(shown).seen, source)
+        own = sight.distance(sight.of_frame(fitted.render()).seen, source)
+        measured.append(float(np.maximum(drawn**2 - own**2, 0.0).mean()))
     return float(np.mean(measured))
 
 

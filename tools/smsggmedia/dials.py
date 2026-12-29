@@ -104,7 +104,7 @@ def picture_budget(args: argparse.Namespace) -> int:
 
 def settle_dials(args: argparse.Namespace, *, geometry: bake.Geometry, wanted: float) -> Dials:
     footage = tune.Footage(
-        args.source, start=args.start, duration=wanted, scaler=args.scaler, bars=args.bars
+        args.source, start=args.start, duration=wanted, scaler=args.scaler, traits=args.traits
     )
     settings = tune.EncodeSettings(
         geometry,

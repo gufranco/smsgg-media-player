@@ -14,6 +14,7 @@ from smsggmedia import (
     palettes,
     pattern,
     placement,
+    sight,
     stream,
     tablewrites,
     target,
@@ -164,13 +165,14 @@ class Encoder:
     ) -> tuple[list[stream.Write], npt.NDArray[np.int64], tuple[int, int, int, float, float, int]]:
         features = fidelity.cell_colours(fitted.indices, fitted, self.chroma_weight)
         features = features.reshape(self.geometry.cells, -1)
-        placed = self._place(frame, fitted, features)
+        view = sight.of_frame(frame)
+        placed = self._place(view, fitted, features)
         shown, next_slot, unplaced = _commit(
             placed.cell_slot, fitted, self.committed, self.committed_slot
         )
         uploads = [*placed.uploads, *self._refresh(next_slot, placed.uploads, keyframe=keyframe)]
         writes = self._frame_writes(uploads, shown, fitted, back_base)
-        error, working_set = self._measure(frame, fitted, placed.cell_slot, features)
+        error, working_set = self._measure(frame, view, fitted, placed.cell_slot)
         self.committed_slot = next_slot
         stats = (
             unplaced,
@@ -208,7 +210,7 @@ class Encoder:
         written = {slot for slot, _ in uploaded}
         resent = [(slot, self.cache.payload_of(slot)) for slot in sorted(used - written)]
         self.cache.keep_only(used)
-        return [(slot, payload) for slot, payload in resent if payload is not None]
+        return resent
 
     def _known_back(self) -> npt.NDArray[np.int64]:
         if self.unknown_tables > 0:
@@ -217,39 +219,34 @@ class Encoder:
 
     def _place(
         self,
-        frame: npt.NDArray[np.uint8],
+        view: sight.Sight,
         fitted: palettes.FramePalettes,
         features: npt.NDArray[np.float32],
     ) -> placement.Placement:
-        source = fidelity.source_cells(frame, self.chroma_weight)
-        return placement.place(
-            fitted,
-            features,
-            source=source.reshape(self.geometry.cells, -1),
-            cache=self.cache,
-            committed_slot=self.committed_slot,
+        rules = placement.Rules(
             cap=self.cap,
             chroma_weight=self.chroma_weight,
-            reuse_threshold=self.reuse_threshold * lattice.for_target(self.system).reuse_scale,
+            reuse_threshold=self.reuse_threshold * fitted.lattice.reuse_scale,
             upload_ceiling=self.upload_ceiling,
+            strength=self.dither,
         )
+        scene = placement.Scene(fitted, view, self.cache, rules)
+        return placement.place(scene, features, committed_slot=self.committed_slot)
 
     def _measure(
         self,
         frame: npt.NDArray[np.uint8],
+        view: sight.Sight,
         fitted: palettes.FramePalettes,
         cell_slot: npt.NDArray[np.int32],
-        features: npt.NDArray[np.float32],
     ) -> tuple[float, float]:
-        unflipped = np.zeros(cell_slot.shape[0], dtype=np.bool_)
         return fidelity.displayed_error(
-            frame,
+            fidelity.source_cells(frame, self.chroma_weight),
+            view,
             fitted,
             shown_slot=np.where(cell_slot >= 0, cell_slot, self.committed_slot.astype(np.int32)),
             cache=self.cache,
             chroma_weight=self.chroma_weight,
-            flips=(unflipped, unflipped),
-            floor=features,
         )
 
     def _check_shape(self, frame: npt.NDArray[np.uint8]) -> None:

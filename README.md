@@ -146,16 +146,16 @@ table, and its last run writes the palettes and flips register 2 to that
 table at the top of one vertical blank. Nothing on screen changes while a
 frame arrives, and a cut shows no mixture of the old and new picture. The
 second table costs 64 of the pattern slots, leaving 383 for the film. A cell
-never keeps a tile from an earlier frame: a frame merges its fresh tiles down
-to the slots the displayed frame leaves free, so a busy frame loses detail
-rather than showing stale patches.
+never keeps a tile from an earlier frame: when a frame needs more tiles than
+the displayed one leaves free, cells that look alike share a tile drawn for
+all of them, so a busy frame loses detail rather than showing stale patches.
 
 ### The picture is the whole screen
 
 All 256 by 192 pixels, with nothing framing it. A source of another shape is
 scaled until it covers the raster and then cropped to it. The crop follows the
 shape a television shows, where a Master System pixel is 8/7 as wide as it is
-tall, so a 16:9 film loses about a seventh of its width and every pixel the
+tall, and it honours a source whose own pixels are not square, so a 16:9 film loses about a seventh of its width and every pixel the
 console draws carries film. The Game Gear's pixels are taken as square.
 
 Bars are not free here. They would be encoded, take pattern slots, and be
@@ -392,6 +392,27 @@ Undithered, a pale sky rounds to flat blocks of grey and pink; dithered, the
 city behind it comes back. It costs bytes: 36 banks against 29 for the same
 twelve seconds of cartoon.
 
+#### Dots are chosen by the look of the tile
+
+The Bayer mix is a first draft. Every tile about to be sent is then searched
+pixel by pixel for the arrangement that looks closest to the film after the
+blur, over every cell the tile serves. Six seconds of each film at 12 fps,
+against the encoder without it:
+
+| Film | Master System, blurred | per pixel | Game Gear, blurred | per pixel |
+|---|---|---|---|---|
+| Synthetic | -23.7% | -0.6% | -29.4% | -5.3% |
+| Sintel | -23.2% | -6.7% | -13.6% | -17.4% |
+| Popeye | -1.5% | -1.3% | -10.3% | -3.5% |
+| Dance | -9.8% | -6.5% | -14.5% | -3.2% |
+| Hong Kong | -2.3% | -8.2% | -11.6% | -8.6% |
+| Bird | -5.0% | +0.8% | -14.6% | -7.4% |
+
+The figures include sharing tiles by their look, described below, and the exact
+colour conversion. Cells badly wrong fell from 447 to 52 across the Master
+System's Sintel, Popeye, dance and Hong Kong windows. The stream's size stayed
+within 7% either way and the frame rate did not move.
+
 #### The reuse threshold is measured, not set
 
 It decides how close a resident pattern must be before a cell draws it instead
@@ -491,6 +512,8 @@ no remaining caller has since been deleted; the measurement is the record.
 - **Choosing a cell's palette by the summed error of the pixels it draws**: Mean 0.7% worse, Hong Kong 4.7%. A per-pixel sum counts every dithered pixel as loss; the blurred choice under Kept is what works
 - **Matching a fresh palette's entries to the previous palette's across a refit**: Sintel 17% better on both consoles, Hong Kong 8 to 12% worse with the reuse dial searched on both. It works only through resident reuse, which helps a fade and costs a busy scene
 - **Knoll's pattern dither between palette entries**: Four or sixteen picks, the error added up in Oklab or in linear light: every form lost or split against the two-entry mix on both consoles, Hong Kong 6 to 15% worse, at two to four times the bake time
+- **More weight on colour when tiles are shared**: 1.5 and 2 times the chroma lowered colour error, and cost structure and the worst cells
+- **A tile refused as resident getting a second slot of its own**: Level on five of six bakes and 1.9% worse on Hong Kong, whose frames have no slot to spare
 - **Entry migration on the Master System**: 0% to 5% worse. Its 64 colours rarely give a palette more colours than slots, so there is nothing to move
 
 ### Kept
@@ -500,12 +523,12 @@ no remaining caller has since been deleted; the measurement is the record.
 - **Cartoon rather than live-action source**: 44% lower error
 - **Measured denoise per bake**: Up to 8%, and no constant beats it
 - **Keeping the previous frame's palettes**: A fresh fit replaces them only when the kept palettes' error exceeds the fresh fit's by more than 30%. Game footage: blurred error 0.0397 to 0.0347, badly-off cells 418 to 100, 40 banks to 24. Cartoon: 0.0258 to 0.0249, 37 banks to 26. A refit re-coloured every resident tile, so still regions shifted and fewer residents were worth reusing
-- **Merging tiles only within each palette**: A merged cell draws its stand-in tile through its own palette, and the merge used to hand it a tile taken from a cell of the other palette, whose indices then drew in the wrong colours: these were the stray tiles at busy moments. Badly wrong cells fell from 707 to 1 on the crowd footage, 340 to 5 on game footage and 8 to 0 on the cartoon
-- **No cell left badly wrong**: A cell is badly wrong when its mean Oklab distance to the source exceeds 0.25. After merging, any cell whose stand-in would cross that gets its own tile, the worst first, and a palette still left with such cells borrows slots from the other; each step is kept only when it lowers the count. Across twelve five-second windows of every film here, game, cartoon, crowd, city, bird and 3D, the count is zero. Measured against the source rather than against the cell's own tile, because the two errors add
-- **A merged cell taking a tile already on screen when it is closer**: Tiles the frame on screen still uses cannot be overwritten this frame, so they cost nothing to point at. A merged cell switches to one when it is closer both pixel for pixel and after the same blur; on game footage the worst tenth of frames went from 0.0294 to 0.0284 and the stream from 19 banks to 17, on the crowd footage the worst frame from 0.0540 to 0.0494 and 27 banks to 21. Allowing the switch on the blurred view alone took more badly-off cells, 363 against 22, and put a band of wrong tiles across one game frame
+- **Sharing tiles only within each palette**: A cell draws a shared tile through its own palette, and the merge used to hand it a tile taken from a cell of the other palette, whose indices then drew in the wrong colours: these were the stray tiles at busy moments. Badly wrong cells fell from 707 to 1 on the crowd footage, 340 to 5 on game footage and 8 to 0 on the cartoon
+- **Sharing tiles by their blurred look, each drawn from the mean light of its cells**: Replaced a merge that lent one cell's own tile to the others and four guards that repaired it. With the dot search, badly wrong cells fell from 175 to 27 on Sintel, 122 to 1 on the crowd and 147 to 24 on the city
+- **A stand-in chosen among every tile on hand**: Tiles the screen still uses cannot be overwritten this frame, so they cost nothing to point at. A cell without its own tile takes whichever looks closest after the blur, with a tenth of the per-pixel distance added
+- **Refusing a resident redrawn for another cell**: A tile is drawn for the cells it served first. Where it looks worse than the plain tile it was matched by, the cell mints its own
 - **Picking reuse on the 90th percentile of per-frame error**: The mean let a threshold win that smeared the one frame at a cut; the cartoon's worst frame went from 0.0412 back to 0.0297
 - **Scoring denoise on the replayed picture against an undenoised reference, and breaking near-ties toward the cheaper setting**: Palette carry-over had let both searches drift to settings that won by 1 to 2% and merged twice as many cells. On the cartoon the worst frame went from 0.0420 back to 0.0303 and badly-off cells from 142 to 8; on game footage the corrupted HUD at the end of the fade is gone
-- **Merging tiles on a blurred view of each cell**: 0.0412 to 0.0394 blurred error on game footage for one bank in 39, cartoon level. With dithering two tiles that look alike can differ in most pixels, so a per-pixel distance merged a dither into the wrong tile
 - **Choosing a cell's palette by its blurred picture, on the Master System**: Each cell takes the palette whose drawn pixels, blurred on linear light, sit closest to the blurred source. Sintel 17% and Hong Kong 13% lower, and the white dither dots across dark walls are gone. The Game Gear tied and keeps nearest-entry error
 - **The second palette ordered to match the first**: A tile drawn through the other palette keeps near colours, so residents stand in across palettes. Sintel 13% lower on the Master System, the worst clip on either console 0.12% higher
 - **Entry migration on the Game Gear**: The palette entry that costs least to lose moves to the group with the most error, the utility migration of enhanced LBG. 0.2% to 5.0% lower on all six clips, and fewer grey blocks in the dance crowd
@@ -522,12 +545,12 @@ strength, two-second windows, so a bank either way moves the figure by half:
 
 | Clip | Kind | Banks per second | 62 banks hold |
 |---|---|---|---|
-| Synthetic block field | synthetic | 6.0 | 10s |
-| Sintel trailer | 3D animation | 4.0 | 15s |
-| Popeye for President | hand-drawn cartoon | 3.0 | 20s |
-| Vespero en Hong Kong | live action | 6.0 | 10s |
-| Cute Colorful Bird | animals | 5.0 | 12s |
-| Bhagoria dance | people | 6.0 | 10s |
+| Synthetic block field | synthetic | 5.0 | 12s |
+| Sintel trailer | 3D animation | 3.0 | 20s |
+| Popeye for President | hand-drawn cartoon | 3.5 | 17s |
+| Vespero en Hong Kong | live action | 5.0 | 12s |
+| Cute Colorful Bird | animals | 4.0 | 15s |
+| Bhagoria dance | people | 4.5 | 13s |
 
 Cost varies with the footage far more than with any setting, so compare two
 cartridges only when they came from the same source window. Nothing here
@@ -625,7 +648,7 @@ uv --project tools run ruff format tools/
 uv --project tools run ruff check tools/
 
 # Type gate
-uv --project tools run mypy tools/smsggmedia tools/scripts
+uv --project tools run mypy --config-file tools/pyproject.toml tools/smsggmedia tools/scripts
 
 # Tests, with the 100% coverage floor
 uv --project tools run python -m pytest tools/tests --cov=smsggmedia --cov=tools/scripts --cov-config=tools/pyproject.toml --cov-fail-under=100

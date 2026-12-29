@@ -11,6 +11,7 @@ README under "Quality". This file carries the ones that cost time.
 
 ## Contents
 
+- [Tiles drawn by how they look](#tiles-drawn-by-how-they-look)
 - [Dither and judge by light](#dither-and-judge-by-light)
 - [One menu for the family](#one-menu-for-the-family)
 - [Flat blocks on the Game Gear](#flat-blocks-on-the-game-gear)
@@ -35,6 +36,38 @@ README under "Quality". This file carries the ones that cost time.
 - [Four parameters checked against the conditions that changed](#four-parameters-checked-against-the-conditions-that-changed)
 - [The film was promising a frame rate it could not hold](#the-film-was-promising-a-frame-rate-it-could-not-hold)
 - [An unrolled loop that every check approved](#an-unrolled-loop-that-every-check-approved)
+
+## Tiles drawn by how they look
+
+A tile used to be drawn once, by an ordered dither, and lent to other cells
+when slots ran out. Four guards then repaired what lending broke. Both halves
+changed: cells that must share are grouped by their blurred look and get a tile
+drawn from the light of all of them, and every tile sent is searched pixel by
+pixel for the arrangement that looks closest to the film. The guards are gone,
+because nothing is left for them to repair. The README has the table; the sheets
+show the blue blocks gone from the city and the crowd, and black frames and bars
+still clean.
+
+Minimising the blurred error alone gave the best number and visible speckle. A
+small per-pixel term settles it, and the two consoles want different amounts:
+the Master System's coarse colours need free dots, the Game Gear's do not.
+
+The first measurement of the dot search was wrong. A prototype carried one bad
+row in its Oklab matrix, which hid most blue error, and every weight had to be
+measured again.
+
+One film loses ground on one measure. On the Master System Popeye's structural
+similarity went from 0.913 to 0.901 while its blurred and per-pixel errors
+both fell, and one Game Gear frame of Hong Kong blends a shirt into the street.
+
+The search made baking up to 2.4 times slower at first. Working out each
+palette answer once per colour instead of once per pixel, and carrying the
+blur from move to move, brought a Master System frame from 0.69 s to 0.25 s
+without changing a byte of the stream.
+
+The type gate had never been strict: mypy ran from the repository root, where
+it finds no configuration. It now names the file, and three untyped returns are
+fixed.
 
 ## Dither and judge by light
 

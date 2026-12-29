@@ -487,6 +487,22 @@ class TestPaletteByBlur:
         assert blurred < blurred_error(by_nearest.render()[None], frame[None])
 
 
+class TestSettlingTheCentres:
+    def test_centres_still_moving_after_the_last_round_are_kept(self):
+        # Arrange
+        points = np.arange(200, dtype=np.float32)[:, None] ** 1.5
+        points = np.concatenate([points, np.zeros((200, 2), np.float32)], axis=1)
+        weight = np.ones(200)
+        seeds = np.arange(8, dtype=np.intp)
+
+        # Act
+        settled = palettes._refine_centres(points, weight, seeds)
+
+        # Assert
+        assert np.unique(settled).size == 8
+        assert points[settled].max() > points[seeds].max()
+
+
 class TestMigration:
     def test_centres_crowded_into_one_blob_move_out_one_a_round(self):
         # Arrange

@@ -5,9 +5,9 @@ from typing import Final
 
 import numpy as np
 import numpy.typing as npt
-from fmvcore import colour, dither
+from fmvcore import dither
 
-from smsggmedia import lattice, pattern, smscolor
+from smsggmedia import lattice, pattern, sight, smscolor
 from smsggmedia import menu as menus
 
 LLOYD_ROUNDS: Final = 8
@@ -167,7 +167,7 @@ def fit_or_keep(
         space=space,
         columns=frame.shape[1] // pattern.TILE_PX,
         strength=ordered_dither,
-        source=_blurred_source(frame),
+        source=sight.of_frame(frame).seen.reshape(-1, TILE_PIXELS, smscolor.RGB_CHANNELS),
     )
     fresh, fresh_error = mapping.quantise(_fit(cells, lab, space, menu=menu))
     if previous is None:
@@ -236,21 +236,17 @@ class _Mapping:
     space: lattice.Lattice
     columns: int
     strength: float
-    source: npt.NDArray[np.float32]
+    source: npt.NDArray[np.float64]
 
     def quantise(self, table: npt.NDArray[np.uint16]) -> tuple[FramePalettes, float]:
         count = self.pixels.shape[0]
         best_index = np.zeros((smscolor.PALETTE_COUNT, count, TILE_PIXELS), dtype=np.uint8)
         best_error = np.zeros((smscolor.PALETTE_COUNT, count), dtype=np.float64)
         judged = np.zeros((smscolor.PALETTE_COUNT, count), dtype=np.float64)
-        threshold = dither.bayer_thresholds(pattern.TILE_PX).reshape(-1)
         for index in range(smscolor.PALETTE_COUNT):
-            entries = self.lab[table[index]]
-            distance = _squared_matrix(self.lab[self.pixels], entries)
-            spacing = _squared_matrix(entries, entries)
-            nearest, runner, share = dither.two_nearest(distance, spacing, self.strength)
-            best_index[index] = dither.mix(nearest, runner, share, threshold)
-            best_error[index] = distance.min(axis=2).sum(axis=1)
+            best_index[index], best_error[index] = dithered(
+                self.pixels, table[index], self.lab, strength=self.strength
+            )
             judged[index] = self._judged(table[index][best_index[index]])
         decided = judged if self.space.palette_by_blur else best_error
         choice = np.argmin(decided, axis=0).astype(np.uint8)
@@ -269,16 +265,23 @@ class _Mapping:
         if not self.space.palette_by_blur:
             return np.zeros(drawn.shape[0], dtype=np.float64)
         light = self.space.light()[drawn].reshape(-1, pattern.TILE_PX, pattern.TILE_PX, 3)
-        shown = colour.blurred_oklab(light).reshape(self.source.shape).astype(np.float64)
+        shown = sight.seen(light).reshape(self.source.shape)
         return np.sqrt(((shown - self.source) ** 2).sum(axis=-1)).sum(axis=1)
 
 
-def _blurred_source(frame: npt.NDArray[np.uint8]) -> npt.NDArray[np.float32]:
-    light = colour.srgb_to_linear(frame.astype(np.float64) / lattice.BYTE_MAX)
-    rows, columns = frame.shape[0] // pattern.TILE_PX, frame.shape[1] // pattern.TILE_PX
-    grid = light.reshape(rows, pattern.TILE_PX, columns, pattern.TILE_PX, smscolor.RGB_CHANNELS)
-    cells = grid.transpose(0, 2, 1, 3, 4).reshape(-1, pattern.TILE_PX, pattern.TILE_PX, 3)
-    return colour.blurred_oklab(cells).reshape(cells.shape[0], TILE_PIXELS, 3)
+def dithered(
+    pixels: npt.NDArray[np.unsignedinteger],
+    entries: npt.NDArray[np.uint16],
+    lab: npt.NDArray[np.float32],
+    *,
+    strength: float,
+) -> tuple[npt.NDArray[np.uint8], npt.NDArray[np.float64]]:
+    inks = lab[entries]
+    distance = _squared_matrix(lab, inks)
+    nearest, runner, share = dither.two_nearest(distance, _squared_matrix(inks, inks), strength)
+    threshold = dither.bayer_thresholds(pattern.TILE_PX).reshape(-1)
+    drawn = dither.mix(nearest[pixels], runner[pixels], share[pixels], threshold)
+    return drawn, distance.min(axis=1)[pixels].sum(axis=1)
 
 
 def _squared(
@@ -361,6 +364,6 @@ def _assign(
 ) -> npt.NDArray[np.intp]:
     error = np.zeros((smscolor.PALETTE_COUNT, flat.shape[0]), dtype=np.float64)
     for index in range(smscolor.PALETTE_COUNT):
-        distance = _squared_matrix(lab[flat], lab[table[index]])
-        error[index] = np.min(distance, axis=2).sum(axis=1)
+        nearest = np.min(_squared_matrix(lab, lab[table[index]]), axis=1)
+        error[index] = nearest[flat].sum(axis=1)
     return np.argmin(error, axis=0).astype(np.intp)

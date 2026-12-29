@@ -6,17 +6,18 @@ import logging
 import subprocess
 import sys
 from collections.abc import Sequence
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
 import numpy as np
 import numpy.typing as npt
-from fmvcore import ffmpeg, source
+from fmvcore import ffmpeg
 from fmvcore.arguments import AUTO
+from fmvcore.traits import traits_of
 
 from smsggmedia import (
     bake,
+    bakereport,
     bundle,
     captions,
     dials,
@@ -34,10 +35,6 @@ from smsggmedia import (
     target,
     tune,
 )
-
-P90: Final = 0.9
-MOST_MERGED_SHOWN: Final = 3
-BAR_ANALYSIS_SECONDS: Final = 8.0
 
 MENU_WARNING: Final = (
     "warning: --menu keeps 4 of the film's 32 colours for the menu and diagnostics, "
@@ -85,79 +82,9 @@ def geometry_for(columns: int, rows: int, *, pixel_aspect: float = 1.0) -> bake.
     )
 
 
-@dataclass(frozen=True, slots=True)
-class Baked:
-    encoded: bake.Encoded
-    fields: list[list[bytes]]
-    decoded: int
-    lags: list[float]
-    lead: int
-    unshown_tail: int
-    dither: float
-    sources: list[npt.NDArray[np.uint8]]
-    sound_writes: int = 0
-    pan_writes: int = 0
-    bars: source.Bars | None = None
-    keys: tuple[int, ...] = (0,)
-
-
-def most_merged(per_frame: list[int]) -> list[int]:
-    ranked = sorted(range(len(per_frame)), key=lambda index: -per_frame[index])
-    return [index for index in ranked[:MOST_MERGED_SHOWN] if per_frame[index] > 0]
-
-
-def build_report(
-    *, baked: Baked, blob: bytes, banks: int, settled: dials.Dials
-) -> dict[str, float | list[int] | None]:
-    return {
-        **_timing_report(baked, blob=blob, banks=banks),
-        **_picture_report(baked),
-        "denoise": settled.denoise,
-        "reuse": settled.reuse,
-        "dither": baked.dither,
-        "fps": settled.fps,
-        "sound_writes": baked.sound_writes,
-        "pan_writes": baked.pan_writes,
-        "bars": list(baked.bars) if baked.bars is not None else None,
-    }
-
-
-def _timing_report(baked: Baked, *, blob: bytes, banks: int) -> dict[str, float | list[int] | None]:
-    frames_shown = len(baked.encoded.frames)
-    per_frame = [len(chunks) for chunks in baked.fields]
-    chunks = sum(per_frame)
-    played = chunks / limits.NTSC_FIELD_HZ
-    return {
-        "frames": frames_shown,
-        "frames_decoded": baked.decoded,
-        "chunks": chunks,
-        "banks": banks,
-        "bytes": len(blob),
-        "fields_per_frame": round(chunks / frames_shown, 2),
-        "effective_fps": round(frames_shown / played, 2) if played else 0.0,
-        "lag_median_s": round(float(np.median(baked.lags)), 3),
-        "lag_max_s": round(max(baked.lags), 3),
-        "lead_fields": baked.lead,
-        "frames_unshown_at_end": baked.unshown_tail,
-        "worst_frame_fields": max(per_frame),
-        "fields_p90": output.nearest_rank(per_frame, P90),
-    }
-
-
-def _picture_report(baked: Baked) -> dict[str, float | list[int] | None]:
-    encoded = baked.encoded
-    return {
-        "patterns_uploaded": encoded.uploaded,
-        "cells_left_stale": encoded.unplaced,
-        "slot_collisions": encoded.collisions,
-        "cells_merged": sum(encoded.per_frame_merged),
-        "most_merged_frames": most_merged(encoded.per_frame_merged),
-        "displayed_error": round(encoded.error, 5),
-        "working_set_error": round(encoded.working_set, 5),
-    }
-
-
-def bake_film(args: argparse.Namespace, *, geometry: bake.Geometry, settled: dials.Dials) -> Baked:
+def bake_film(
+    args: argparse.Namespace, *, geometry: bake.Geometry, settled: dials.Dials
+) -> bakereport.Baked:
     sound = dials.has_sound(args)
     decoded = captions.caption(
         _decode(args, geometry=geometry, settled=settled),
@@ -170,7 +97,7 @@ def bake_film(args: argparse.Namespace, *, geometry: bake.Geometry, settled: dia
     fields = stream.defer_closes(timed.frames)
     keys = frozenset(key_fields(fields, timed.keys))
     writes, pans = _sound(args, fields, refresh_at=keys) if sound else ([], [])
-    return Baked(
+    return bakereport.Baked(
         encoded=encoder.result(),
         fields=stream.add_sound(fields, writes, pans),
         decoded=len(decoded),
@@ -181,7 +108,7 @@ def bake_film(args: argparse.Namespace, *, geometry: bake.Geometry, settled: dia
         dither=args.dither,
         sound_writes=sum(len(field) for field in writes),
         pan_writes=sum(pan is not None for pan in pans),
-        bars=args.bars,
+        bars=args.traits.bars,
         keys=tuple(timed.keys) or (0,),
     )
 
@@ -250,7 +177,7 @@ def _decode(
             duration=args.duration,
             scaler=args.scaler,
             denoise=settled.denoise,
-            bars=args.bars,
+            traits=args.traits,
             pixel_aspect=geometry.pixel_aspect,
         )
     )
@@ -322,7 +249,7 @@ def bake_cartridge(parser: argparse.ArgumentParser, args: argparse.Namespace) ->
     _analyse_source(parser, args, wanted=wanted)
     settled, baked, packed = bake_to_fit(args, geometry=geometry, wanted=wanted)
     blob, banks = packed.blob, packed.banks
-    report = build_report(baked=baked, blob=blob, banks=banks, settled=settled)
+    report = bakereport.build_report(baked=baked, blob=blob, banks=banks, settled=settled)
     args.report.parent.mkdir(parents=True, exist_ok=True)
     args.report.write_text(json.dumps(report, indent=2) + "\n")
 
@@ -347,7 +274,7 @@ def _checked_window(
         parser.error(str(error))
 
 
-Attempt = tuple[dials.Dials, Baked, stream.Packed]
+Attempt = tuple[dials.Dials, bakereport.Baked, stream.Packed]
 
 
 def bake_to_fit(args: argparse.Namespace, *, geometry: bake.Geometry, wanted: float) -> Attempt:
@@ -405,11 +332,11 @@ def _on_rung(args: argparse.Namespace, rung: stepdown.Rung) -> argparse.Namespac
 def _analyse_source(
     parser: argparse.ArgumentParser, args: argparse.Namespace, *, wanted: float
 ) -> None:
-    args.bars = source.analyse(
-        args.source, start=args.start, duration=min(wanted, BAR_ANALYSIS_SECONDS)
-    ).crop
-    if args.bars is not None:
-        print("cropping bars baked into the source: {}x{} at {},{}".format(*args.bars))
+    args.traits = traits_of(args.source, start=args.start, duration=wanted)
+    if args.traits.bars is not None:
+        print("cropping bars baked into the source: {}x{} at {},{}".format(*args.traits.bars))
+    if args.traits.interlaced:
+        print("the source is interlaced; joining its fields back into whole frames")
     try:
         args.cues = captions.load(args.subtitles, args.source)
     except FileNotFoundError as error:
@@ -418,7 +345,7 @@ def _analyse_source(
         print(f"burning {len(args.cues)} subtitles into the picture")
 
 
-def _describe_bake(baked: Baked, *, fps: float) -> None:
+def _describe_bake(baked: bakereport.Baked, *, fps: float) -> None:
     print(f"decoded {baked.decoded} frames at {fps} fps")
     if baked.unshown_tail:
         print(f"the clock passed the last {baked.unshown_tail} decoded frames before they fit")
@@ -450,7 +377,7 @@ def _describe_source(source: Path, *, info: ffmpeg.SourceInfo, geometry: bake.Ge
 
 
 def _refusal(
-    args: argparse.Namespace, *, baked: Baked, banks: int, settled: dials.Dials
+    args: argparse.Namespace, *, baked: bakereport.Baked, banks: int, settled: dials.Dials
 ) -> int | None:
     if not fits(banks=banks, max_banks=args.max_banks):
         print(shortfall(banks=banks, max_banks=args.max_banks, seconds=baked.decoded / settled.fps))
@@ -464,7 +391,7 @@ def _refusal(
 def _publish(
     args: argparse.Namespace,
     *,
-    baked: Baked,
+    baked: bakereport.Baked,
     packed: stream.Packed,
     settled: dials.Dials,
     geometry: bake.Geometry,
@@ -488,7 +415,11 @@ def _publish(
 
 
 def _write_bundle(
-    args: argparse.Namespace, *, baked: Baked, packed: stream.Packed, geometry: bake.Geometry
+    args: argparse.Namespace,
+    *,
+    baked: bakereport.Baked,
+    packed: stream.Packed,
+    geometry: bake.Geometry,
 ) -> None:
     fields = sum(len(frame) for frame in baked.fields)
     figures = bundle.Figures(
@@ -515,7 +446,7 @@ def key_fields(fields: list[list[bytes]], keys: Sequence[int]) -> list[int]:
     return [sum(len(frame) for frame in fields[:index]) for index in keys]
 
 
-def seek_points(baked: Baked, packed: stream.Packed) -> tuple[output.Key, ...]:
+def seek_points(baked: bakereport.Baked, packed: stream.Packed) -> tuple[output.Key, ...]:
     fields_before = key_fields(baked.fields, baked.keys)
     return tuple(
         output.Key(

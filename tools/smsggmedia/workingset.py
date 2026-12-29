@@ -11,7 +11,6 @@ from smsggmedia import console, pattern
 PATTERN_BYTES: Final = console.PATTERN_BYTES
 OKLAB_AXES: Final = 3
 UNPLACED: Final = -1
-LLOYD_ROUNDS: Final = 6
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,6 +34,7 @@ class WorkingSet:
         self.reserved = reserved
         self._occupant: list[bytes | None] = [None] * capacity
         self._where: dict[bytes, int] = {}
+        self._drawn: list[bytes] = [bytes(PATTERN_BYTES)] * capacity
 
     def resident(self) -> int:
         return len(self._where)
@@ -73,10 +73,26 @@ class WorkingSet:
             del self._where[previous]
         self._occupant[slot] = payload
         self._where[payload] = slot
+        self._drawn[slot] = payload
         return slot
 
-    def payload_of(self, slot: int) -> bytes | None:
-        return self._occupant[slot]
+    def redraw(self, slot: int, payload: bytes) -> None:
+        if self._occupant[slot] is None or len(payload) != PATTERN_BYTES:
+            msg = f"slot {slot} cannot be redrawn with {len(payload)} bytes"
+            raise ValueError(msg)
+        self._drawn[slot] = payload
+
+    def drawn(self, slots: npt.NDArray[np.integer]) -> npt.NDArray[np.uint8]:
+        return _unpacked([self._drawn[int(slot)] for slot in slots])
+
+    def plain(self, slots: npt.NDArray[np.integer]) -> npt.NDArray[np.uint8]:
+        return _unpacked([self._occupant[int(slot)] or bytes(PATTERN_BYTES) for slot in slots])
+
+    def holds(self, slot: int) -> bool:
+        return slot < self.capacity and self._occupant[slot] is not None
+
+    def payload_of(self, slot: int) -> bytes:
+        return self._drawn[slot]
 
     def keep_only(self, slots: set[int]) -> None:
         self._occupant = [
@@ -92,6 +108,11 @@ class WorkingSet:
         for row, (payload, _) in enumerate(placed):
             data[row] = np.frombuffer(payload, dtype=np.uint8)
         return np.array([slot for _, slot in placed], dtype=np.int32), data
+
+
+def _unpacked(payloads: list[bytes]) -> npt.NDArray[np.uint8]:
+    rows = np.frombuffer(b"".join(payloads), dtype=np.uint8).reshape(-1, PATTERN_BYTES)
+    return pattern.unpack_patterns(rows)
 
 
 def match_residents(
@@ -132,76 +153,5 @@ def _flatter(
     found = best != UNPLACED
     own = cells[:, ::OKLAB_AXES].std(axis=1)
     standing = residents[:, ::OKLAB_AXES].std(axis=1)[np.where(found, best, 0)]
-    return found & (standing < contrast * own)
-
-
-def merge_to_cap(
-    tiles: npt.NDArray[np.uint8],
-    *,
-    cap: int,
-    features: npt.NDArray[np.floating] | None = None,
-    rounds: int = LLOYD_ROUNDS,
-) -> tuple[npt.NDArray[np.uint8], npt.NDArray[np.intp]]:
-    if cap < 1:
-        msg = "a cap of at least one tile is required"
-        raise ValueError(msg)
-    if tiles.ndim != pattern.TILE_STACK_RANK:
-        msg = f"tiles must be a batch of 2-D cells, got shape {tiles.shape}"
-        raise ValueError(msg)
-
-    flat = tiles.reshape(tiles.shape[0], -1)
-    unique, index, inverse = np.unique(flat, axis=0, return_index=True, return_inverse=True)
-    inverse = inverse.reshape(-1)
-    if unique.shape[0] <= cap:
-        return unique.reshape(-1, *tiles.shape[1:]), inverse
-
-    if features is None:
-        points = unique.astype(np.float64)
-    else:
-        points = features.reshape(features.shape[0], -1)[index].astype(np.float64)
-    centres, assignment = _medoids(points, _farthest_first(points, cap), rounds=rounds)
-    keep = unique[centres]
-    mapping = assignment[inverse].astype(np.intp)
-    return keep.reshape(-1, *tiles.shape[1:]), mapping
-
-
-def _medoids(
-    points: npt.NDArray[np.float64], seeds: npt.NDArray[np.intp], *, rounds: int
-) -> tuple[npt.NDArray[np.intp], npt.NDArray[np.intp]]:
-    centres = seeds.copy()
-    assignment = _nearest(points, points[centres])
-    for _ in range(rounds):
-        moved = False
-        for slot in range(centres.size):
-            members = np.flatnonzero(assignment == slot)
-            if members.size == 0:
-                continue
-            local = points[members]
-            cost = ((local[:, None, :] - local[None, :, :]) ** 2).sum(axis=2).sum(axis=1)
-            best = int(members[int(np.argmin(cost))])
-            if best != centres[slot]:
-                centres[slot] = best
-                moved = True
-        assignment = _nearest(points, points[centres])
-        if not moved:
-            break
-    return centres, assignment
-
-
-def _farthest_first(points: npt.NDArray[np.float64], count: int) -> npt.NDArray[np.intp]:
-    chosen = [0]
-    distance = ((points - points[0]) ** 2).sum(axis=1)
-    for _ in range(count - 1):
-        nxt = int(np.argmax(distance))
-        if nxt in chosen:
-            nxt = next(i for i in range(points.shape[0]) if i not in chosen)
-        chosen = [*chosen, nxt]
-        distance = np.minimum(distance, ((points - points[nxt]) ** 2).sum(axis=1))
-    return np.array(chosen, dtype=np.intp)
-
-
-def _nearest(
-    points: npt.NDArray[np.float64], centres: npt.NDArray[np.float64]
-) -> npt.NDArray[np.intp]:
-    difference = points[:, None, :] - centres[None, :, :]
-    return np.argmin((difference**2).sum(axis=2), axis=1).astype(np.intp)
+    flatter: npt.NDArray[np.bool_] = found & (standing < contrast * own)
+    return flatter

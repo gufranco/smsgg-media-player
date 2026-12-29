@@ -1,6 +1,7 @@
 import subprocess
 
 import pytest
+from fmvcore.traits import PLAIN, Traits, traits_of
 
 from smsggmedia import frames
 
@@ -238,20 +239,20 @@ def boxed(tmp_path_factory):
 class TestBakedInBars:
     def test_cropping_the_bars_leaves_no_black_row_at_the_top(self, boxed):
         # Arrange
-        bars = (320, 240 - 2 * BAR, 0, BAR)
+        traits = Traits(bars=(320, 240 - 2 * BAR, 0, BAR))
 
         # Act
-        result = list(frames.decode(boxed, width=64, height=48, fps=5, bars=bars))
+        result = list(frames.decode(boxed, width=64, height=48, fps=5, traits=traits))
 
         # Assert
         assert int(result[0][0].max()) > 0
 
     def test_without_the_crop_the_bars_reach_the_picture(self, boxed):
         # Arrange
-        bars = None
+        traits = PLAIN
 
         # Act
-        result = list(frames.decode(boxed, width=64, height=48, fps=5, bars=bars))
+        result = list(frames.decode(boxed, width=64, height=48, fps=5, traits=traits))
 
         # Assert
         assert int(result[0][0].max()) < 24
@@ -311,3 +312,54 @@ class TestPixelAspect:
 
         # Assert
         assert shown.shape == (192, 256, 3)
+
+    def test_a_source_with_wide_pixels_is_cropped_to_the_shape_it_shows(self, banded):
+        # Arrange
+        square = next(iter(frames.decode(banded, width=256, height=192, fps=5)))
+        traits = Traits(pixel_aspect=8 / 7)
+
+        # Act
+        shown = next(iter(frames.decode(banded, width=256, height=192, fps=5, traits=traits)))
+
+        # Assert
+        assert (square[0].mean() > WHITE_ENOUGH, shown[0].mean() > WHITE_ENOUGH) == (True, True)
+        assert shown[-1].mean() < DARK_ENOUGH
+
+    def test_matching_pixels_on_both_sides_need_no_crop(self, banded):
+        # Arrange
+        traits = Traits(pixel_aspect=8 / 7)
+
+        # Act
+        shown = next(
+            iter(
+                frames.decode(
+                    banded, width=256, height=192, fps=5, traits=traits, pixel_aspect=8 / 7
+                )
+            )
+        )
+
+        # Assert
+        assert shown[0].mean() > WHITE_ENOUGH
+
+
+def encoded(path, chain, *options):
+    subprocess.run(
+        ["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", chain, *options, str(path)],
+        check=True,
+    )
+    return path
+
+
+class TestColourMatrix:
+    def test_a_named_colour_matrix_changes_the_colours_decoded(self, tmp_path):
+        # Arrange
+        chain = "color=0xC02040:size=64x48:rate=5:duration=1"
+        as_hd = ("-vf", "scale=out_color_matrix=bt709", "-pix_fmt", "yuv444p")
+        source = encoded(tmp_path / "hd.mp4", chain, *as_hd, "-colorspace", "bt709")
+        traits = traits_of(source, start=0.0, duration=1.0)
+
+        # Act
+        result = next(iter(frames.decode(source, width=64, height=48, fps=5, traits=traits)))
+
+        # Assert
+        assert result[24, 32].tolist() == pytest.approx([0xC0, 0x20, 0x40], abs=3)

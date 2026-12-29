@@ -18,9 +18,9 @@
       "fps": 12.0,
       "denoise": 0.0,
       "reuse": 0.001,
-      "max_error": 0.019,
+      "max_error": 0.0181,
       "max_banks_per_second": 6.5,
-      "gg_max_error": 0.0068,
+      "gg_max_error": 0.0057,
       "gg_max_banks_per_second": 6.5,
       "bytes": 60444,
       "sha256": "8240cc3521efc5b101570947c91e05726f4cf3c0ec693ed70d1a74d57f0888d2"
@@ -46,9 +46,9 @@
       "fps": 12.0,
       "denoise": 4.0,
       "reuse": 0.004,
-      "max_error": 0.031,
+      "max_error": 0.0225,
       "max_banks_per_second": 4.0,
-      "gg_max_error": 0.0033,
+      "gg_max_error": 0.0009,
       "gg_max_banks_per_second": 5.5
     },
     {
@@ -72,9 +72,9 @@
       "fps": 12.0,
       "denoise": 8.0,
       "reuse": 0.002,
-      "max_error": 0.0218,
+      "max_error": 0.0188,
       "max_banks_per_second": 3.5,
-      "gg_max_error": 0.0017,
+      "gg_max_error": 0.0013,
       "gg_max_banks_per_second": 5.5
     },
     {
@@ -96,11 +96,11 @@
       "start": 2.0,
       "duration": 2.0,
       "fps": 12.0,
-      "denoise": 8.0,
-      "reuse": 0.004,
-      "max_error": 0.0376,
+      "denoise": 2.0,
+      "reuse": 0.002,
+      "max_error": 0.0306,
       "max_banks_per_second": 6.0,
-      "gg_max_error": 0.0042,
+      "gg_max_error": 0.0028,
       "gg_max_banks_per_second": 6.5
     },
     {
@@ -124,9 +124,9 @@
       "fps": 12.0,
       "denoise": 2.0,
       "reuse": 0.002,
-      "max_error": 0.0217,
+      "max_error": 0.0201,
       "max_banks_per_second": 6.0,
-      "gg_max_error": 0.0024,
+      "gg_max_error": 0.0017,
       "gg_max_banks_per_second": 6.5
     },
     {
@@ -150,9 +150,9 @@
       "fps": 12.0,
       "denoise": 0.0,
       "reuse": 0.001,
-      "max_error": 0.0301,
+      "max_error": 0.0254,
       "max_banks_per_second": 6.0,
-      "gg_max_error": 0.0062,
+      "gg_max_error": 0.0043,
       "gg_max_banks_per_second": 6.5
     }
   ],

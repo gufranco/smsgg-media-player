@@ -214,7 +214,7 @@ class TestPalettesCarryOver:
 
 
 class TestMergeReport:
-    def test_each_frame_reports_the_cells_it_merged(self):
+    def test_each_frame_reports_the_cells_not_showing_their_own_tile(self):
         # Arrange
         rng = np.random.default_rng(23)
         geometry = bake.Geometry(columns=8, rows=6, top_row=0)
@@ -224,7 +224,7 @@ class TestMergeReport:
         result = bake.encode_frames(frames, geometry=geometry, budget=1800, cap=8)
 
         # Assert
-        assert result.per_frame_merged == [6 * 8 - 8, 6 * 8 - 8]
+        assert result.per_frame_merged == [6 * 8, 6 * 8]
 
 
 class TestTheGameGearTarget:

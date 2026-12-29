@@ -8,7 +8,7 @@ import pytest
 from fmvcore.testing import seeded
 from lavfi import bake_only_argv, lavfi_clip
 
-from smsggmedia import bake, cartridge, dials, limits, output
+from smsggmedia import bake, bakereport, cartridge, dials, limits, output
 
 FAKE = seeded()
 FILM = FAKE.file_name(extension="mp4")
@@ -235,7 +235,7 @@ class TestMain:
         # Assert
         report = json.loads((tmp_path / "report.json").read_text())
         named = report["most_merged_frames"]
-        assert len(named) <= cartridge.MOST_MERGED_SHOWN
+        assert len(named) <= bakereport.MOST_MERGED_SHOWN
         assert all(0 <= frame < report["frames"] for frame in named)
         assert len(set(named)) == len(named)
 
@@ -453,8 +453,8 @@ class TestCapacity:
         assert result is True
 
 
-def baked(*, collisions: int = 0, unshown_tail: int = 0) -> cartridge.Baked:
-    return cartridge.Baked(
+def baked(*, collisions: int = 0, unshown_tail: int = 0) -> bakereport.Baked:
+    return bakereport.Baked(
         encoded=bake.Encoded(collisions=collisions),
         fields=[],
         decoded=12,

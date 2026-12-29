@@ -21,7 +21,7 @@ Nothing here is verified by compiling. Run the gate.
 | It builds | `make rom` |
 | The C holds | `make analyse` |
 | No VDP write pair is under its floor, and every blank copy is guarded | `make timing`, `make timing TARGET=gg` and `SMSGGMEDIA_ROM_REQUIRED=1 pytest tools/tests/test_replay_on_z80.py tools/tests/test_gg_build.py`, after `make rom` and `make rom TARGET=gg` |
-| The baker holds | `uv --project tools run ruff format --check tools/`, `ruff check tools/`, `mypy tools/smsggmedia tools/scripts` |
+| The baker holds | `uv --project tools run ruff format --check tools/`, `ruff check tools/`, `mypy --config-file tools/pyproject.toml tools/smsggmedia tools/scripts` |
 | The behaviour holds | `SMSGGMEDIA_CLIPS_REQUIRED=1 uv --project tools run python -m pytest tools/tests --cov=smsggmedia --cov=tools/scripts --cov-config=tools/pyproject.toml --cov-fail-under=100` |
 | A commit is clean | [`.githooks/pre-commit`](.githooks/pre-commit), installed once by `make hooks` |
 | Every VDP write of the running ROMs keeps its floor | `uv --project tools run python tools/scripts/trace_vdp.py build/smsggmedia.sms` and `--target gg` on `build/smsggmedia.gg`: MAME headless, its Mark III and Game Gear drivers, no BIOS, every port access timed to the cycle from power-on. Local only; the hook sets `SMSGGMEDIA_MAME_REQUIRED=1` when the player changes |
@@ -128,24 +128,24 @@ CRT returns: no composite model and no `--gamut-dither`.
   path serves both consoles: on the Master System the mix almost never
   fires, on the Game Gear it is what carries the dither past the 32-entry
   palettes. The dial search runs with the same strength as the bake.
-- Fresh tiles merge only within their palette. A merged cell draws its
-  stand-in through its own palette, so a tile taken from a cell of the other
-  palette draws in the wrong colours. `placement.merge_by_palette` splits the
-  free slots between the palettes by demand, `share_room`, and merges each
-  group alone; a pattern both groups keep takes one slot.
-- No cell is left badly wrong, meaning more than 0.25 mean Oklab distance from
-  the source frame. `placement.guarded_merge` gives such a cell its own tile,
-  worst first, within half the group's slots, and `merge_by_palette` moves
-  slots to a palette still holding one; a round is kept only when the count
-  falls, because forcing tiles squeezes the other cells and once made it 71.
-  It is judged against the source, `CellViews.source`, not against the cell's
-  own tile: the stand-in's error and the tile's own quantisation add.
-- A cell left with a stand-in may switch to a tile already on screen, which
-  this frame cannot overwrite, when that tile is closer both pixel for pixel
-  and after the blur and stays within 0.25 of the source,
-  `placement.better_standins`. Requiring both matters: on
-  the blurred view alone it picked tiles that matched in average colour and
-  not in texture.
+- Fresh tiles are shared only within a palette, because a shared tile draws
+  through the palette of the cell that shows it. `sharing.shared_tiles` groups
+  cells by their blurred look and draws each group's tile from the mean light
+  of its cells. It never lends one cell's tile to another.
+- Every tile sent is drawn by the core's dot search, `placement.refined`, which
+  moves pixels until the tile looks closest to the film after the blur.
+  `Lattice.dot_weight` is the per-pixel share, 0.01 on the Master System and
+  0.1 on the Game Gear.
+- A slot holds two tiles, the plain one it is matched by and the drawn one the
+  console shows. Anything that scores or renders the screen reads the drawn
+  one, `WorkingSet.drawn`; anything that matches a cell reads the plain one.
+- A resident is refused where its drawn tile looks worse than its plain tile
+  would, by more than 0.004, `placement.WORSE_BY`.
+- A cell left with a stand-in takes the tile on hand that looks closest after
+  the blur, with a tenth of the per-pixel distance added so a flat cell keeps
+  off a dither, `placement.closest_standins`.
+- Count the cells badly wrong, more than 0.25 mean Oklab distance from the
+  source, before and after a change to any of these. The mean hides them.
 - Palettes carry over between frames. `palettes.fit_or_keep` keeps the
   previous frame's palettes until their error exceeds a fresh fit's by more
   than 30%, `limits.PALETTE_KEEP_MARGIN`. A resident tile is stored as palette indices,
@@ -475,7 +475,7 @@ The encoder runs on the host, not in the image:
 ```
 uv --project tools run ruff format tools/
 uv --project tools run ruff check tools/
-uv --project tools run mypy tools/smsggmedia tools/scripts
+uv --project tools run mypy --config-file tools/pyproject.toml tools/smsggmedia tools/scripts
 uv --project tools run python -m pytest tools/tests --cov=smsggmedia --cov=tools/scripts \
     --cov-config=tools/pyproject.toml --cov-fail-under=100
 

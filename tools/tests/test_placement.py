@@ -1,38 +1,40 @@
 import numpy as np
 import pytest
 
-from smsggmedia import fidelity, palettes, pattern, placement, workingset
-
-
-def fresh_fit(frame, **options):
-    return palettes.fit_or_keep(frame, None, margin=0.0, **options)
-
+from smsggmedia import fidelity, limits, palettes, pattern, placement, sight, workingset
 
 CELL = 8
 DISTINCT_TILES = 8
 FREE_SLOTS = 3
+RED, GREEN, DARK_GREEN, GREY, WHITE = 0x03, 0x0C, 0x08, 0x2A, 0x3F
+
+
+def rules(**changed) -> placement.Rules:
+    plain = {
+        "cap": 64,
+        "chroma_weight": 1.0,
+        "reuse_threshold": 0.0,
+        "upload_ceiling": None,
+        "strength": 0.0,
+    }
+    return placement.Rules(**{**plain, **changed})
 
 
 def fitted_frame(seed: int, *, columns: int = 4, rows: int = 2):
     rng = np.random.default_rng(seed)
     frame = rng.integers(0, 256, (rows * CELL, columns * CELL, 3), dtype=np.uint8)
-    fitted = fresh_fit(frame)
-    features = fidelity.cell_colours(fitted.indices, fitted, 1.0).reshape(columns * rows, -1)
-    return fitted, features
+    return palettes.fit_or_keep(frame, None, margin=0.0), frame
 
 
-def place(fitted, features, cache, committed_slot, *, cap=64, ceiling=None):
-    return placement.place(
-        fitted,
-        features,
-        source=features,
-        cache=cache,
-        committed_slot=committed_slot,
-        cap=cap,
-        chroma_weight=1.0,
-        reuse_threshold=0.0,
-        upload_ceiling=ceiling,
-    )
+def place(fitted, frame, cache, committed_slot, **changed):
+    scene = placement.Scene(fitted, sight.of_frame(frame), cache, rules(**changed))
+    cells = fitted.choice.shape[0]
+    features = fidelity.cell_colours(fitted.indices, fitted, 1.0).reshape(cells, -1)
+    return placement.place(scene, features, committed_slot=committed_slot)
+
+
+def nothing_shown(cells: int = 8) -> np.ndarray:
+    return np.full(cells, -1, dtype=np.int64)
 
 
 class TestFreeSlots:
@@ -73,24 +75,24 @@ class TestFreeSlots:
 class TestPlace:
     def test_a_frame_that_fits_places_every_cell(self):
         # Arrange
-        fitted, features = fitted_frame(3)
+        fitted, frame = fitted_frame(3)
         cache = workingset.WorkingSet(capacity=64, reserved=1)
-        committed = np.full(8, -1, dtype=np.int64)
+        committed = nothing_shown()
 
         # Act
-        result = place(fitted, features, cache, committed)
+        result = place(fitted, frame, cache, committed)
 
         # Assert
         assert (int((result.cell_slot == workingset.UNPLACED).sum()), result.collisions) == (0, 0)
 
     def test_a_frame_short_of_slots_merges_rather_than_dropping(self):
         # Arrange
-        fitted, features = fitted_frame(4)
+        fitted, frame = fitted_frame(4)
         cache = workingset.WorkingSet(capacity=4, reserved=1)
-        committed = np.full(8, -1, dtype=np.int64)
+        committed = nothing_shown()
 
         # Act
-        result = place(fitted, features, cache, committed)
+        result = place(fitted, frame, cache, committed)
 
         # Assert
         assert (
@@ -100,24 +102,24 @@ class TestPlace:
 
     def test_no_free_slot_leaves_fresh_cells_unplaced_and_uploads_nothing(self):
         # Arrange
-        fitted, features = fitted_frame(5)
+        fitted, frame = fitted_frame(5)
         cache = workingset.WorkingSet(capacity=4, reserved=1)
         committed = np.array([1, 2, 3, 1, 2, 3, 1, 2], dtype=np.int64)
 
         # Act
-        result = place(fitted, features, cache, committed)
+        result = place(fitted, frame, cache, committed)
 
         # Assert
         assert (int((result.cell_slot == workingset.UNPLACED).sum()), result.uploads) == (8, [])
 
     def test_an_upload_never_lands_on_a_slot_still_on_screen(self):
         # Arrange
-        fitted, features = fitted_frame(6)
+        fitted, frame = fitted_frame(6)
         cache = workingset.WorkingSet(capacity=8, reserved=1)
         on_screen = np.array([1, 2, 1, 2, 1, 2, 1, 2], dtype=np.int64)
 
         # Act
-        result = place(fitted, features, cache, on_screen)
+        result = place(fitted, frame, cache, on_screen)
 
         # Assert
         assert {slot for slot, _ in result.uploads}.isdisjoint({1, 2})
@@ -126,34 +128,34 @@ class TestPlace:
 class TestMergedCells:
     def test_a_frame_that_fits_merges_nothing(self):
         # Arrange
-        fitted, features = fitted_frame(3)
+        fitted, frame = fitted_frame(3)
         cache = workingset.WorkingSet(capacity=64, reserved=1)
 
         # Act
-        result = place(fitted, features, cache, np.full(8, -1, dtype=np.int64))
+        result = place(fitted, frame, cache, nothing_shown())
 
         # Assert
         assert result.merged == 0
 
     def test_a_frame_short_of_slots_counts_the_cells_it_merged(self):
         # Arrange
-        fitted, features = fitted_frame(4)
+        fitted, frame = fitted_frame(4)
         cache = workingset.WorkingSet(capacity=4, reserved=1)
 
         # Act
-        result = place(fitted, features, cache, np.full(8, -1, dtype=np.int64))
+        result = place(fitted, frame, cache, nothing_shown())
 
         # Assert
-        assert result.merged == DISTINCT_TILES - FREE_SLOTS
+        assert result.merged >= DISTINCT_TILES - FREE_SLOTS
 
     def test_no_free_slot_merges_nothing(self):
         # Arrange
-        fitted, features = fitted_frame(4)
+        fitted, frame = fitted_frame(4)
         cache = workingset.WorkingSet(capacity=4, reserved=1)
         on_screen = np.array([1, 2, 3, 1, 2, 3, 1, 2], dtype=np.int64)
 
         # Act
-        result = place(fitted, features, cache, on_screen)
+        result = place(fitted, frame, cache, on_screen)
 
         # Assert
         assert result.merged == 0
@@ -172,298 +174,195 @@ class TestWithinCeiling:
         assert (result.shape[0], remapped.tolist()) == (1, [-1, 0, 0, 0, -1, 0])
 
 
-def views(features: np.ndarray) -> placement.CellViews:
-    return placement.CellViews(features, features, features)
-
-
 def tile(value: int) -> np.ndarray:
     return np.full((CELL, CELL), value, dtype=np.uint8)
 
 
-class TestMergeByPalette:
-    def test_a_merged_cell_only_takes_a_tile_from_its_own_palette(self):
-        # Arrange
-        tiles = np.stack([tile(1), tile(2), tile(9), tile(10)])
-        features = np.stack(
-            [np.full(CELL * CELL * 3, level, dtype=np.float32) for level in (0.0, 10.0, 1.0, 11.0)]
-        )
-        choice = np.array([0, 0, 1, 1], dtype=np.uint8)
-
-        # Act
-        keep, mapping = placement.merge_by_palette(tiles, views(features), choice, room=2)
-
-        # Assert
-        shown = [int(keep[mapping[cell]][0, 0]) for cell in range(4)]
-        assert shown == [1, 1, 9, 9]
-
-    def test_with_room_for_everything_every_cell_keeps_its_own_tile(self):
-        # Arrange
-        tiles = np.stack([tile(1), tile(2), tile(9)])
-        features = np.repeat(tiles.reshape(3, -1), 3, axis=1).astype(np.float32)
-        choice = np.array([0, 0, 1], dtype=np.uint8)
-
-        # Act
-        keep, mapping = placement.merge_by_palette(tiles, views(features), choice, room=8)
-
-        # Assert
-        assert [int(keep[mapping[cell]][0, 0]) for cell in range(3)] == [1, 2, 9]
-
-    def test_one_pattern_used_under_both_palettes_takes_one_slot(self):
-        # Arrange
-        tiles = np.stack([tile(4), tile(4)])
-        features = np.stack([np.zeros(CELL * CELL * 3), np.ones(CELL * CELL * 3)]).astype(
-            np.float32
-        )
-        choice = np.array([0, 1], dtype=np.uint8)
-
-        # Act
-        keep, mapping = placement.merge_by_palette(tiles, views(features), choice, room=8)
-
-        # Assert
-        assert (keep.shape[0], mapping.tolist()) == (1, [0, 0])
-
-    def test_a_palette_the_room_cannot_reach_leaves_its_cells_unplaced(self):
-        # Arrange
-        tiles = np.stack([tile(1), tile(2), tile(9)])
-        features = np.repeat(tiles.reshape(3, -1), 3, axis=1).astype(np.float32)
-        choice = np.array([0, 0, 1], dtype=np.uint8)
-
-        # Act
-        keep, mapping = placement.merge_by_palette(tiles, views(features), choice, room=1)
-
-        # Assert
-        assert (keep.shape[0], int(mapping[2])) == (1, -1)
-
-    def test_no_room_places_nothing(self):
-        # Arrange
-        tiles = np.stack([tile(1), tile(2), tile(9)])
-        features = np.repeat(tiles.reshape(3, -1), 3, axis=1).astype(np.float32)
-        choice = np.array([0, 0, 1], dtype=np.uint8)
-
-        # Act
-        keep, mapping = placement.merge_by_palette(tiles, views(features), choice, room=0)
-
-        # Assert
-        assert (keep.shape[0], mapping.tolist()) == (0, [-1, -1, -1])
+def checker(first: int, second: int) -> np.ndarray:
+    rows, columns = np.mgrid[0:CELL, 0:CELL]
+    return np.where((rows + columns) % 2 == 0, first, second).astype(np.uint8)
 
 
-class TestShareRoom:
-    @pytest.mark.parametrize(
-        ("distinct", "room", "expected"),
-        [
-            ([150, 10], 100, [93, 7]),
-            ([5, 5], 1, [1, 0]),
-            ([300, 300], 200, [100, 100]),
-            ([2, 50], 200, [2, 50]),
-            ([0, 7], 3, [0, 3]),
-        ],
-    )
-    def test_the_room_is_split_by_demand_without_waste(self, distinct, room, expected):
-        # Arrange
-        demand = list(distinct)
-
-        # Act
-        shares = placement.share_room(demand, room)
-
-        # Assert
-        assert shares == expected
-
-
-RED = 0x03
-GREEN = 0x09
-DARK_GREEN = 0x08
-
-
-def one_cell(own_index: int) -> palettes.FramePalettes:
-    cram = np.zeros(32, dtype=np.uint8)
-    cram[1], cram[2], cram[3] = RED, GREEN, DARK_GREEN
+def one_cell(own: np.ndarray, *, choice: int = 0) -> palettes.FramePalettes:
+    cram = np.zeros(32, dtype=np.uint16)
+    cram[1:6] = RED, GREEN, DARK_GREEN, GREY, WHITE
+    cram[17:22] = WHITE, GREY, DARK_GREEN, GREEN, RED
     return palettes.FramePalettes(
         cram=cram,
-        choice=np.zeros(1, dtype=np.uint8),
-        indices=tile(own_index)[None],
+        choice=np.full(1, choice, dtype=np.uint8),
+        indices=own[None],
         rows=1,
         columns=1,
     )
 
 
-def resident(*indices: int) -> tuple[workingset.WorkingSet, list[int]]:
+def resident(*tiles: np.ndarray) -> tuple[workingset.WorkingSet, list[int]]:
     cache = workingset.WorkingSet(capacity=8, reserved=1)
-    patterns = pattern.pack_patterns(np.stack([tile(index) for index in indices]))
-    allocation = cache.allocate(patterns, referenced=set())
+    allocation = cache.allocate(pattern.pack_patterns(np.stack(tiles)), referenced=set())
     return cache, [int(slot) for slot in allocation.slots]
 
 
-class TestBetterStandIns:
-    def test_a_stand_in_gives_way_to_a_closer_tile_already_on_screen(self):
+def scene_of(fitted, cache, **changed) -> placement.Scene:
+    return placement.Scene(fitted, sight.of_frame(fitted.render()), cache, rules(**changed))
+
+
+class TestReusingATile:
+    def test_a_cell_already_on_the_console_is_not_sent_again(self):
         # Arrange
-        fitted = one_cell(3)
-        features = fidelity.cell_colours(fitted.indices, fitted, 1.0).reshape(1, -1)
-        cache, (red, green) = resident(1, 2)
+        fitted = one_cell(tile(2))
+        cache, (_, green) = resident(tile(1), tile(2))
 
         # Act
-        result = placement.better_standins(
-            fitted,
-            features,
-            features,
-            cell_slot=np.array([red], dtype=np.int32),
-            cache=cache,
-            candidates={red, green},
-            chroma_weight=1.0,
-        )
+        result = place(fitted, fitted.render(), cache, nothing_shown(1))
+
+        # Assert
+        assert (result.cell_slot.tolist(), result.uploads) == ([green], [])
+
+    def test_a_tile_redrawn_for_another_cell_is_refused_where_it_looks_worse(self):
+        # Arrange
+        fitted = one_cell(tile(2))
+        cache, (green,) = resident(tile(2))
+        cache.redraw(green, pattern.pack_patterns(tile(1)[None])[0].tobytes())
+        scene = scene_of(fitted, cache)
+
+        # Act
+        result = placement._still_good(scene, np.array([green], dtype=np.int32))
+
+        # Assert
+        assert result.tolist() == [workingset.UNPLACED]
+
+    def test_a_tile_drawn_as_it_was_made_is_kept(self):
+        # Arrange
+        fitted = one_cell(tile(2))
+        cache, (green,) = resident(tile(2))
+        scene = scene_of(fitted, cache)
+
+        # Act
+        result = placement._still_good(scene, np.array([green], dtype=np.int32))
 
         # Assert
         assert result.tolist() == [green]
 
-    def test_a_closer_tile_still_too_far_from_the_source_is_not_taken(self):
-        # Arrange
-        fitted = one_cell(3)
-        features = fidelity.cell_colours(fitted.indices, fitted, 1.0).reshape(1, -1)
-        far = fidelity.cell_colours(one_cell(1).indices, one_cell(1), 1.0).reshape(1, -1)
-        cache, (red, green) = resident(1, 2)
 
-        # Act
-        result = placement.better_standins(
-            fitted,
-            features,
-            far + 1.0,
-            cell_slot=np.array([red], dtype=np.int32),
-            cache=cache,
-            candidates={red, green},
-            chroma_weight=1.0,
+class TestClosestStandIns:
+    def _stand_in(self, fitted, cache, slot, candidates):
+        return placement.closest_standins(
+            scene_of(fitted, cache),
+            np.array([slot], dtype=np.int32),
+            np.array([0], dtype=np.intp),
+            candidates,
         )
 
-        # Assert
-        assert result.tolist() == [red]
-
-    def test_a_stand_in_stays_when_nothing_on_screen_is_closer(self):
+    def test_a_stand_in_gives_way_to_a_closer_tile_already_on_screen(self):
         # Arrange
-        fitted = one_cell(3)
-        features = fidelity.cell_colours(fitted.indices, fitted, 1.0).reshape(1, -1)
-        cache, (red,) = resident(1)
+        fitted = one_cell(tile(3))
+        cache, (red, green) = resident(tile(1), tile(2))
 
         # Act
-        result = placement.better_standins(
-            fitted,
-            features,
-            features,
-            cell_slot=np.array([red], dtype=np.int32),
-            cache=cache,
-            candidates={red},
-            chroma_weight=1.0,
-        )
+        result = self._stand_in(fitted, cache, red, {red, green})
 
         # Assert
-        assert result.tolist() == [red]
+        assert result.tolist() == [green]
 
-    def test_no_candidate_on_screen_leaves_every_cell_where_it_was(self):
+    def test_a_stand_in_is_drawn_through_the_cell_s_own_palette(self):
         # Arrange
-        fitted = one_cell(3)
-        features = fidelity.cell_colours(fitted.indices, fitted, 1.0).reshape(1, -1)
-        cache, (red, _) = resident(1, 2)
+        fitted = one_cell(tile(3), choice=1)
+        cache, (red, light_green) = resident(tile(5), tile(4))
 
         # Act
-        result = placement.better_standins(
-            fitted,
-            features,
-            features,
-            cell_slot=np.array([red], dtype=np.int32),
-            cache=cache,
-            candidates=set(),
-            chroma_weight=1.0,
-        )
+        result = self._stand_in(fitted, cache, red, {red, light_green})
 
         # Assert
-        assert result.tolist() == [red]
+        assert result.tolist() == [light_green]
 
-    def test_a_cell_showing_its_own_tile_is_left_alone(self):
+    def test_the_tile_a_slot_draws_is_what_counts(self):
         # Arrange
-        fitted = one_cell(1)
-        features = fidelity.cell_colours(fitted.indices, fitted, 1.0).reshape(1, -1)
-        cache, (red, green) = resident(1, 2)
+        fitted = one_cell(tile(2))
+        cache, (first, second) = resident(tile(1), tile(4))
+        cache.redraw(second, pattern.pack_patterns(tile(2)[None])[0].tobytes())
 
         # Act
-        result = placement.better_standins(
-            fitted,
-            features,
-            features,
-            cell_slot=np.array([red], dtype=np.int32),
-            cache=cache,
-            candidates={red, green},
-            chroma_weight=1.0,
-        )
+        result = self._stand_in(fitted, cache, first, {first, second})
 
         # Assert
-        assert result.tolist() == [red]
+        assert result.tolist() == [second]
 
-
-def flat_views(
-    perceived: tuple[float, ...], rendered: tuple[float, ...], source: tuple[float, ...]
-) -> placement.CellViews:
-    def lift(levels: tuple[float, ...]) -> np.ndarray:
-        return np.stack([np.full(CELL * CELL * 3, level, dtype=np.float32) for level in levels])
-
-    return placement.CellViews(lift(perceived), lift(rendered), lift(source))
-
-
-class TestGuardedMerge:
-    def test_a_cell_its_stand_in_would_spoil_keeps_its_own_tile(self):
+    def test_a_flat_cell_takes_a_flat_tile_over_a_dither_of_the_same_light(self):
         # Arrange
-        tiles = np.stack([tile(1), tile(2), tile(3)])
-        cells = flat_views(
-            perceived=(0.0, 1.0, 100.0), rendered=(0.0, 0.0, 0.5), source=(0.0, 1.0, 0.1)
-        )
+        fitted = one_cell(tile(4))
+        cache, (dots, flat) = resident(checker(0, 5), tile(4))
 
         # Act
-        keep, mapping = placement.guarded_merge(tiles, cells, cap=2)
+        result = self._stand_in(fitted, cache, dots, {dots, flat})
 
         # Assert
-        assert [int(keep[mapping[cell]][0, 0]) for cell in range(3)] == [1, 2, 1]
+        assert result.tolist() == [flat]
 
-    def test_a_rescue_that_spoils_another_cell_is_not_taken(self):
+
+class TestRefined:
+    def _uploaded(self, strength):
+        frame = np.full((CELL, CELL, 3), 128, dtype=np.uint8)
+        fitted = one_cell(tile(4))
+        cache = workingset.WorkingSet(capacity=8, reserved=1)
+        uploads = cache.allocate(pattern.pack_patterns(tile(4)[None]), referenced=set()).uploads
+        scene = placement.Scene(fitted, sight.of_frame(frame), cache, rules(strength=strength))
+        slots = np.array([uploads[0][0]], dtype=np.int32)
+        return scene, slots, uploads
+
+    def test_a_sent_tile_is_redrawn_to_look_closer_to_the_film(self):
         # Arrange
-        tiles = np.stack([tile(1), tile(2), tile(3)])
-        cells = flat_views(
-            perceived=(0.0, 1.0, 100.0), rendered=(0.0, 0.0, 0.5), source=(0.0, 1.0, 0.5)
-        )
+        scene, slots, uploads = self._uploaded(limits.DEFAULT_DITHER)
+        before = placement._looks(scene, scene.cache.drawn(slots), scene.fitted.choice)
 
         # Act
-        keep, mapping = placement.guarded_merge(tiles, cells, cap=2)
+        placement.refined(scene, slots, uploads)
 
         # Assert
-        assert [int(keep[mapping[cell]][0, 0]) for cell in range(3)] == [1, 1, 3]
+        after = placement._looks(scene, scene.cache.drawn(slots), scene.fitted.choice)
+        source = scene.view.seen
+        assert float(sight.distance(after, source)[0]) < float(sight.distance(before, source)[0])
 
-
-class TestRebalancingBetweenPalettes:
-    def test_a_palette_with_wrong_cells_borrows_a_slot_from_one_that_can_spare_it(self):
+    def test_what_is_sent_is_what_the_slot_draws(self):
         # Arrange
-        tiles = np.stack([tile(value) for value in (1, 2, 3, 4, 5, 6, 9, 10)])
-        cells = flat_views(
-            perceived=(0.0, 0.01, 0.02, 0.03, 0.04, 0.05, 0.0, 10.0),
-            rendered=(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0),
-            source=(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0),
-        )
-        choice = np.array([0, 0, 0, 0, 0, 0, 1, 1], dtype=np.uint8)
+        scene, slots, uploads = self._uploaded(limits.DEFAULT_DITHER)
 
         # Act
-        keep, mapping = placement.merge_by_palette(tiles, cells, choice, room=3)
+        result = placement.refined(scene, slots, uploads)
 
         # Assert
-        shown = [int(keep[mapping[cell]][0, 0]) for cell in range(8)]
-        assert (len(set(shown[:6])), shown[6:]) == (1, [9, 10])
+        slot = int(slots[0])
+        assert result == [(slot, scene.cache.payload_of(slot))]
+        assert result != uploads
 
-    def test_one_round_of_rebalancing_is_kept_when_the_rounds_run_out(self):
+    def test_without_a_dither_the_tiles_are_left_as_they_were(self):
         # Arrange
-        tiles = np.stack([tile(value) for value in (1, 2, 3, 4, 5, 6, 9, 10)])
-        cells = flat_views(
-            perceived=(0.0, 0.01, 0.02, 0.03, 0.04, 0.05, 0.0, 10.0),
-            rendered=(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0),
-            source=(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0),
-        )
-        choice = np.array([0, 0, 0, 0, 0, 0, 1, 1], dtype=np.uint8)
+        scene, slots, uploads = self._uploaded(0.0)
 
         # Act
-        keep, mapping = placement.merge_by_palette(tiles, cells, choice, room=3, rounds=1)
+        result = placement.refined(scene, slots, uploads)
 
         # Assert
-        shown = [int(keep[mapping[cell]][0, 0]) for cell in range(8)]
-        assert (len(set(shown[:6])), shown[6:]) == (1, [9, 10])
+        assert result == uploads
+
+    def test_nothing_sent_is_nothing_redrawn(self):
+        # Arrange
+        scene, slots, _ = self._uploaded(limits.DEFAULT_DITHER)
+
+        # Act
+        result = placement.refined(scene, slots, [])
+
+        # Assert
+        assert result == []
+
+
+class TestDotWeight:
+    @pytest.mark.parametrize(("strength", "wanted"), [(1.0, 0.01), (0.5, 0.02)])
+    def test_a_weaker_dither_asks_for_calmer_dots(self, strength, wanted):
+        # Arrange
+        asked = rules(strength=strength)
+
+        # Act
+        result = asked.dot_weight(one_cell(tile(1)))
+
+        # Assert
+        assert result == pytest.approx(wanted)

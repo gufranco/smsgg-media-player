@@ -181,6 +181,12 @@ lower on the synthetic clip and 13.1 on the cartoon, because its 4096 colours
 sit far closer to the source; it spends 4 to 5 banks a second against the
 Master System's 2.5 to 5.
 
+### [`smsggmedia/bakereport.py`](smsggmedia/bakereport.py)
+
+What a finished bake holds, `Baked`, and the report written from it: timing,
+picture and the dials it settled on. The cartridge command fills it and prints
+from it.
+
 ### [`smsggmedia/bundle.py`](smsggmedia/bundle.py)
 
 Write a drop-in folder that plays the baked film inside another devkitSMS
@@ -299,33 +305,17 @@ whenever the encoder skips more work, which measures effort rather than
 fidelity, and it briefly scored below the palette quantisation floor
 here, which is the impossibility that exposed it.
 
-The flips are applied here for the same reason. A first version drew the
-pattern in its stored orientation while the console draws it flipped, so
-the moment flips were switched on the number reported a fourfold
-regression the picture did not have. With flips off the two agreed
-exactly, which is what kept the fault hidden.
-
-#### `perceived_cells`
-
-Each cell's colours as an eye sees them at viewing distance.
-
-A 3x3 binomial blur inside the cell, mirrored at its edge. With dithering
-on, two tiles that look the same can differ in most pixels, because the
-pattern sits in another phase, so a per-pixel distance merges a dither
-into whatever is nearest pixel by pixel instead of into the tile that
-looks like it. Measured on game footage, merging on this view took
-blurred error from 0.0412 to 0.0394 for one bank in 39, and left the
-cartoon level.
+Both numbers read the tile a slot draws, `WorkingSet.drawn`, not the plain
+one it was made from. The second compares the two pictures after the blur on
+linear light and charges only the cells the working set left further from the
+source than their own tile would be. Measured pixel by pixel instead, every
+tile redrawn to look closer to the film counted as damage.
 
 #### `cell_colours`
 
-Each cell's pixels as Oklab, so the merge clusters on appearance.
-
-A cell's pattern is palette indices, and two cells holding the same
-indices under different palettes are still one pattern. The merge has to
-decide which cells can share a pattern, and appearance is what that
-question is about, so the feature is the colour each pixel resolves to
-rather than the index that names it.
+Each cell's pixels as Oklab under its own palette, the view the reuse search
+matches residents against. A palette index is a name, not a quantity, so two
+cells are compared by the colours they resolve to.
 
 ### [`smsggmedia/flags.py`](smsggmedia/flags.py)
 
@@ -346,13 +336,24 @@ field rate, and the scale and crop below. The scaler runs
 at decode time so nothing downstream ever sees a pixel that is not on the
 console's grid.
 
-A source of any shape is scaled until it covers the raster and then cropped
-to it, so the picture fills the screen and never carries bars of its own. It
+A source of any shape is cropped to the shape the raster shows and then
+scaled to it, so the picture fills the screen and never carries bars of its own. It
 is the deliberate trade: a 16:9 source loses about a seventh of its width, and in
 exchange every one of the 49,152 pixels the console can draw is film. Bars
 baked into the frames would be worse than they look, because the encoder
 would spend pattern slots and transfer budget on them all the way to the
 screen.
+
+What the source brings with it, `fmvcore.traits`, is read once and every decode
+of a bake takes the same value: the bake, the dial searches, the scout and the
+capture comparison. The crop then keeps the shape the film shows rather than the
+shape of its pixel grid, and an interlaced film is joined back into whole frames
+before anything is scaled.
+
+The scaling and colour stages come from the core and ask swscale for its exact
+arithmetic. A denoised film passes `settled_black` as well: the denoiser and
+the scaler ring around bright titles, and a black that rings to 3 or 4 of 255
+costs tiles for detail nobody can see.
 
 ### [`smsggmedia/limits.py`](smsggmedia/limits.py)
 
@@ -494,7 +495,9 @@ projects, through the same `fmvcore.dither` every player of the family
 uses: an 8x8 Bayer field over the tile, so a tile still quantises alike
 wherever it lands. A pair that does not bracket the colour never mixes.
 The colour it starts from is the lattice colour after the 4x4 dither,
-which keeps one path for both consoles.
+which keeps one path for both consoles. A pixel's answer depends only on
+its lattice colour, so the nearest entry, the runner-up and the share are
+worked out once per colour and looked up per pixel.
 
 On the Master System that colour is nearly always an entry already, so
 the picture stays the one the 4x4 dither gives. On the Game Gear the
@@ -609,12 +612,45 @@ which is unmistakable on a rendered frame and is checked there.
 Decide which VRAM slot every cell of a frame draws from.
 
 A cell either reuses a pattern the console already holds or gets a fresh one.
-Fresh patterns may only go to slots no displayed cell still points at, so a
-frame merges its fresh tiles down to the slots actually free rather than
-dropping the ones that do not fit: a dropped tile leaves its cell showing an
-unrelated tile from an earlier frame, while a merged one shows the nearest.
-The merge compares tiles as an eye sees them, which keeps a dither from being
-merged into the wrong tile.
+Fresh patterns may only go to slots no displayed cell still points at, so when
+there are more of them than free slots, cells share tiles, `sharing`. A cell
+never keeps a tile from an earlier frame it did not match.
+
+`place` runs in this order. Residents are matched, and one whose drawn tile
+looks worse here than its plain tile did is refused, `_still_good`. The rest
+share the free slots. The tiles about to be sent are then drawn again,
+`refined`, and last every cell that did not get its own tile takes the closest
+one available, `closest_standins`.
+
+#### `refined`
+
+Every tile about to be sent goes through the core's dot search, `fmvcore.dots`,
+which moves single pixels between palette entries until the tile looks closest
+to the film after the blur, over all the cells it serves. An ordered dither
+decides each pixel alone and errs the same way everywhere; this one balances
+its own errors.
+
+`Lattice.dot_weight` is how much a pixel's own error counts beside the blur.
+Swept on five films over six seconds: 0.01 on the Master System, where 0.1 cost
+Popeye 10% and Hong Kong 7% of blurred error, and 0.1 on the Game Gear, whose
+palettes hold closer colours and where less weight only adds noise. A weaker
+`--dither` raises the weight by the same factor, and `--dither 0` skips the
+search.
+
+The working set keeps both tiles of a slot: the plain one it is matched by,
+and the drawn one the console holds.
+
+#### `closest_standins`
+
+A cell without its own tile may point at any tile of this frame or at one still
+on screen, through its own palette. It takes the one that looks closest after
+the blur, with a tenth of the per-pixel distance added so that a flat cell
+prefers a flat tile over a dither of the same light. A weight of 0.4 raised
+blurred error 3 to 5%. The rule replaced four guards, one against each way the
+older merge could go wrong: slots split between palettes by demand, a rescue
+for cells badly wrong, slots moved from one palette to the other, and a switch
+allowed only when two measures agreed. Choosing by the look of the result
+needs none of them, and leaves fewer cells badly wrong than they did.
 
 #### `within_ceiling`
 
@@ -700,6 +736,13 @@ the film plays and any light here is light the player put there. That
 makes the measurement a constant rather than a budget: the answer is
 zero, and any other answer is the defect.
 
+#### `frames_of`
+
+Cut a packed film back into the chunk each field reads. The end of the last
+bank is padded with zeros, and a zero is also an empty chunk, so everything
+after the last chunk that holds something is dropped: a film that ends on idle
+fields loses only those.
+
 ### [`smsggmedia/schedule.py`](smsggmedia/schedule.py)
 
 Choose which frame to show next by the clock, so the picture keeps time.
@@ -764,6 +807,38 @@ without re-probing.
 The numbers it reports are estimates from samples, not a bake. A window it
 likes still has to be baked, and the baker remains the thing that decides
 whether a film fits.
+
+### [`smsggmedia/sharing.py`](smsggmedia/sharing.py)
+
+Draw the fresh cells of a frame with as many tiles as there are free slots.
+
+With room for every distinct tile, each cell keeps its own. Otherwise the cells
+are grouped by how they look after the blur, never across palettes, because a
+tile draws through the palette of the cell that shows it. The group with the
+widest spread is split in two until the slots run out, along the direction in
+which its cells differ most, and the groups then settle by moving each cell to
+the nearest centre. Splitting the widest group gives a palette the slots its
+cells need without sharing them out beforehand.
+
+A group's tile is drawn from the mean light of its cells through the palette
+and its dither, so it is a picture of the whole group and not one member lent
+to the others. An older version lent a member, chosen as medoid; the film's
+detail then depended on which cell happened to be picked, and cells of a face
+took pieces of a wall. Cells move once more to the tile that looks closest
+once drawn, three rounds at most.
+
+Chroma weights of 1.5 and 2 in the comparison lowered colour error and cost
+structure and the worst cells, so colour and lightness weigh the same.
+
+### [`smsggmedia/sight.py`](smsggmedia/sight.py)
+
+A frame as the encoder judges it: its linear light, its cells, and each cell
+after the family's blur, in Oklab. The blur runs inside the cell, mirrored at
+its edge, so a cell can be compared with a tile without knowing its
+neighbours. Two phases of one dither look alike here and differ in most pixels.
+
+`distance` is the root mean square Oklab gap over a cell, the one scale every
+comparison of placement and the error report share.
 
 ### [`smsggmedia/target.py`](smsggmedia/target.py)
 
@@ -1304,21 +1379,13 @@ already gives nearly every tile texture, the rendered sheets looked the
 same with and without it, and it would have cost that bake 5 more banks.
 The threshold itself is scaled per console too, see `Lattice.reuse_scale`.
 
-#### `merge_to_cap`
+#### `redraw`, `drawn` and `plain`
 
-Reduce a frame's distinct tiles to at most `cap` representatives.
-
-Exact duplicates collapse first, which on flat content does most of the
-work for nothing. Only if that leaves more than the cap does the merge
-cluster what remains, and it always returns an existing tile as the
-representative rather than a blend, because a blended 4-bit tile is not
-one of the tiles anybody asked for.
-
-Distance is measured over `features` when given, and over the raw index
-values otherwise. Passing the rendered colour matters: a palette index is
-a name, not a quantity, so entry 3 and entry 4 are no more alike than any
-other pair and clustering on the numbers merges tiles that look nothing
-like each other.
+A slot has two tiles. The plain one is what the palette dither gave, and it is
+the key a later cell is matched by, because the same film cell gives the same
+plain tile again. The drawn one is what the console was sent. Matching on the
+drawn tile would make every still background mint a new tile each frame, since
+a cell never comes out of the palette dither looking like a refined one.
 
 ## The scripts
 
