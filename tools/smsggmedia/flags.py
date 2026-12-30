@@ -8,7 +8,7 @@ from fmvcore import arguments, ffmpeg
 from fmvcore.arguments import AUTO
 from fmvcore.traits import PLAIN
 
-from smsggmedia import bake, limits, target
+from smsggmedia import bake, limits, pacing, target
 
 SEEK_EVERY_SECONDS: Final = 10.0
 
@@ -144,10 +144,11 @@ def add_stream_flags(parser: argparse.ArgumentParser) -> None:
         help="draw the media-player menu and the diagnostics; they keep 4 of the film's "
         "32 colours, which lowers picture quality. Default: off",
     )
+    parser.set_defaults(pace=pacing.FULL)
     parser.add_argument(
         "--silent",
         action="store_true",
-        help="leave sound out and give its share of each field to the picture",
+        help="leave sound out and give its room and its share of each field to the picture",
     )
     parser.add_argument(
         "--seek-every",

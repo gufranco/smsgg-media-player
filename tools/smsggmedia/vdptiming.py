@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Final
 
@@ -20,6 +20,7 @@ MINIMUM_INTERVAL: Final = 29
 VBLANK_INTERVAL: Final = 16
 BLANK_COPY_START: Final = "fmvcopy"
 BLANK_COPY_END: Final = "fmvdone"
+SOUND_WRITE: Final = "fmvsound"
 GUARD_STEPS: Final = 3
 
 DATA_PORT: Final = 0xBE
@@ -43,7 +44,13 @@ class Report:
 
 
 def parse(text: str) -> Listing:
-    return sdccz80.parse(text, ports=PORTS, unknown_port=DATA)
+    listing = sdccz80.parse(text, ports=PORTS, unknown_port=DATA)
+    sounds = {at for name, at in listing.labels.items() if name.startswith(SOUND_WRITE)}
+    heard = [
+        replace(each, port=None) if each.address in sounds else each
+        for each in listing.instructions
+    ]
+    return replace(listing, instructions=heard)
 
 
 def check(text: str, *, source: str) -> Report:

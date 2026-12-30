@@ -6,6 +6,7 @@ import pytest
 from z80vdp import call, load, load_gg
 
 SILENCE = [0x9F, 0xBF, 0xDF, 0xFF]
+STEADY_TONES = [0x81, 0x00, 0xA1, 0x00, 0xC1, 0x00]
 NAME_TABLE = 0x3800
 IDLE_CELL = bytes([0x00, 0x08])
 SPRITE_TABLE = 0x3F00
@@ -37,7 +38,7 @@ class TestPuttingTheConsoleAtRest:
         vdp, _, _ = call(built, ROUTINE, gg=gg)
 
         # Assert
-        assert vdp.sounds == SILENCE
+        assert vdp.sounds == SILENCE + STEADY_TONES
 
     def test_the_name_table_draws_the_idle_cell(self, console):
         # Arrange

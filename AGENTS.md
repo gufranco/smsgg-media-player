@@ -39,12 +39,12 @@ differ in the exact dimension the design leans on.
 It is a public member of a family with neogeo-media-player, the two kept as
 alike as their hardware allows, and held to the requirements in
 [FAMILY.md](FAMILY.md) "What every player does". It fills the 1 MB the Sega
-mapper decodes, and its sound is tone synthesis on the PSG: the baker writes
-the changed tone, noise and attenuation registers once a field, and the replay
-sends them to port `$7F` 34 T-states apart before the field's picture. The
-player never enables the line interrupt, and it silences the PSG at boot and
-again whenever a film ends, stops or faults, through `fmv_screen_rest`.
-`--silent` leaves sound out. The sound path has played on a Master System and a Game Gear.
+mapper decodes, and its sound is the film's own, as samples on the PSG: the
+three tone channels hold a steady output, and the replay writes one volume to
+port `$7F` about every two lines, between blocks of picture and after them.
+The player never enables the line interrupt, and it silences the PSG at boot
+and again whenever a film ends, stops or faults, through `fmv_screen_rest`.
+`--silent` leaves sound out. Sample playback has not run on a console.
 
 Owner's instruction, 2026-10-15: never describe one member as a port, fork,
 translation or derivative of another, in a README, a commit, a comment or any
@@ -59,11 +59,11 @@ picture. Perceived image quality outranks frame rate, by the owner's word on
 2026-10-08: when the two compete for bytes or slots, the picture wins, so the
 rate search stays at its current candidates rather than rising to buy motion.
 
-The sound is the owner's instruction of 2026-10-15, replacing the removal of
-2026-10-08. The line interrupt stays off, and the boot still writes full
-attenuation, because a console powers up with its tone channels audible.
-Sample playback through the attenuators is the measured alternative in the PSG
-sound plan, and it would change the transfer loop's cycle budget.
+The sound is the owner's instruction of 2026-10-15, and samples replacing tone
+synthesis as the only sound is the instruction of 2026-10-18. The owner heard
+the console model play one voice against three on 2026-12-30 and chose three
+for both consoles. The line interrupt stays off, and the boot still writes
+full attenuation, because a console powers up with its tone channels audible.
 
 The Neo Geo holds 1,048,576 tiles resident in character ROM, so its player writes
 tile numbers and nothing else. The Master System addresses 512 patterns in 16 KB
@@ -321,6 +321,12 @@ Each of these has been settled on hardware by another project, and each applies 
   data port is touched, with nothing between them that could also reach the
   control port. The player disables interrupts across the pair for that
   reason; keep the `di` and `ei` around every address setup.
+- **Ports `$C0` to `$FF` ignore writes.** SMS Power's port maps say "Writes
+  have no effect" there on every model. A muted film writes its samples to
+  `$C0`, so muting changes no timing.
+- **A tone period of 0 or 1 holds a channel steady.** SMS Power's SN76489
+  page: "the output is a constant value of +1. This is often used for sample
+  playback on the SN76489." `fmv_psg_silence` sets all three to 1.
 - **Ports `$7E` and `$7F` write the PSG.** Reads there return the V and H
   counters, and the whole `$40` to `$7F` range mirrors on A7, A6 and A0, so a
   stray write meant for a counter makes sound.
@@ -406,13 +412,18 @@ Each of these has been settled on hardware by another project, and each applies 
   a stop. A viewer may leave the console paused or stopped indefinitely, and
   no bound would mean anything to them.
 
+- `mvline`, `mvpoll` and `mvidle` in `src/replay.s` wait for a raster line, a
+  sample period or the vertical blank. The V counter and the frame interrupt
+  always advance, and every wait also ends when the interrupt sets
+  `VDPBlank`.
+
 No other unbounded loop is permitted. Adding one requires updating this table and
 saying why.
 
 ### Recorded exceptions to rules 6 and 9
 
 - `movie_cursor`, `movie_bank`, `movie_kind`, `movie_last_bank`,
-  `movie_muted` and `movie_defers` in `src/mediaplayer.c` are globals shared with `src/replay.s`, because the
+  `movie_voice_port` and `movie_defers` in `src/mediaplayer.c` are globals shared with `src/replay.s`, because the
   replay is assembly and reads and writes them by symbol. Nothing else
   touches them.
 - The mapper register at `0xFFFF` is written through a cast `volatile`
@@ -504,7 +515,9 @@ For an unattended capture, record and pull the frame out afterwards rather than
 watching it:
 
 ```
-mednafen -video.fs 0 -sound 0 -qtrecord /tmp/run.mov build/smsggmedia.sms
+mednafen -video.fs 0 -sound 0 \
+    -qtrecord.w_double_threshold 0 -qtrecord.h_double_threshold 0 \
+    -qtrecord /tmp/run.mov build/smsggmedia.sms
 ffmpeg -i /tmp/run.mov -vf "select=eq(n\,90)" -vframes 1 /tmp/frame.png
 ```
 
@@ -549,7 +562,9 @@ A change to what the picture looks like is judged frame by frame against the
 source, with one command:
 
 ```
-mednafen -video.fs 0 -sound 0 -qtrecord /tmp/run.mov build/smsggmedia.sms
+mednafen -video.fs 0 -sound 0 \
+    -qtrecord.w_double_threshold 0 -qtrecord.h_double_threshold 0 \
+    -qtrecord /tmp/run.mov build/smsggmedia.sms
 uv --project tools run python tools/scripts/compare_capture.py \
     --capture /tmp/run.mov --source <film> --start <seconds> --sheet /tmp/worst.png
 ```
@@ -557,6 +572,9 @@ uv --project tools run python tools/scripts/compare_capture.py \
 A capture of the Game Gear cartridge, `build/smsggmedia.gg` recorded by
 mednafen's Game Gear module, takes `--target gg`: the oracle is cut to the
 160 by 144 panel and the floor is the Game Gear's 4096 colours.
+
+The two thresholds keep mednafen from doubling a small picture; a recording of
+any other size is refused.
 
 It first proves the capture repeats the replay oracle pixel for pixel, then
 reports what is on screen against the source at the same instant, each frame
@@ -694,7 +712,12 @@ button 2, and the black and white sprite entries the replay writes while the
 overlay is up. The report did not itemise each check, so a defect found later
 on any of them goes back on this list with what was seen.
 
-Still open: a listening verdict on the PSG sound. [`tools/scripts/render_psg.py`](tools/scripts/render_psg.py) plays a bake's writes through a model of the chip for a first listen; the verdict stays with a console. The dither stays on by
+Sample playback has never run on a console. It is a new transfer loop with a
+PSG write between blocks of picture, a routine that plays samples after the
+picture, a mute that writes to port `$C0`, and tone periods of 1. Watch for
+shredded tiles, and listen for clicks at a jump, a pause and Up. The menu
+now uploads only the text tiles that changed and does nothing while hidden,
+which has not run on a console either. [`tools/scripts/render_psg.py`](tools/scripts/render_psg.py) plays a bake's samples through a model of the chip for a first listen; the verdict stays with a console. The dither stays on by
 default on both consoles, under the owner's rule of 2026-11-02 that every
 default is the best picture. The PSG now falls silent with the screen when a film ends,
 stops or faults; before, the last note sounded on over the black or red
@@ -743,11 +766,11 @@ Pause NMI. None of this is verified until it runs on the Game Gear in its own
 mode: play with sound, press Start to pause and again to resume, and watch for
 shredded tiles and wrong colours.
 
-The Game Gear build also routes the PSG to the left and right headphone
-through port `$06`, from a stereo source, and writes `$FF` there whenever it
-silences the PSG. The Master System build never writes that port: on a Master
-System an even port below `$40` is the memory control register. Stereo is
-unverified until it is heard on the Game Gear's headphones.
+The Game Gear build plays the same samples in mono: it writes `$FF` to port
+`$06` whenever it silences the PSG, which sends every channel to both sides.
+Three channels carry one wave, so they cannot be split between two ears. The
+Master System build never writes that port: on a Master System an even port
+below `$40` is the memory control register.
 
 Start pausing on a Game Gear rests on the SMS Power Start Button page, which
 says that in Master System mode the Start button acts identically to the

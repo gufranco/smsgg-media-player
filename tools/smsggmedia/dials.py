@@ -8,7 +8,7 @@ from typing import Final
 from fmvcore import ffmpeg
 from fmvcore.arguments import AUTO
 
-from smsggmedia import bake, limits, rate, stream, tune
+from smsggmedia import bake, limits, pacing, rate, stream, tune
 
 LOG: Final = logging.getLogger(__name__)
 
@@ -84,22 +84,25 @@ def resolve_reuse(
     return choice.value
 
 
-def room_per_frame(*, max_banks: int, frame_count: float, fields: int) -> float:
+def room_per_frame(
+    *, max_banks: int, frame_count: float, fields: int, pace: pacing.Pace | None = None
+) -> float:
     if frame_count <= 0.0:
         msg = "a film needs at least one frame"
         raise ValueError(msg)
 
     total = max_banks * limits.BANK_BYTES / frame_count
-    return max(total - (fields - 1) * stream.TERMINATOR, 1.0)
+    sound = 0 if pace is None else fields * pace.field_bytes
+    return max(total - (fields - 1) * stream.TERMINATOR - sound, 1.0)
 
 
 def has_sound(args: argparse.Namespace) -> bool:
     return not args.silent and ffmpeg.has_audio(args.source)
 
 
-def picture_budget(args: argparse.Namespace) -> int:
-    reserve = limits.sound_reserve(args.target) if has_sound(args) else 0
-    return int(args.budget) - reserve
+def film_pace(args: argparse.Namespace) -> pacing.Pace | None:
+    pace: pacing.Pace = args.pace
+    return pace if has_sound(args) else None
 
 
 def settle_dials(args: argparse.Namespace, *, geometry: bake.Geometry, wanted: float) -> Dials:
@@ -108,18 +111,22 @@ def settle_dials(args: argparse.Namespace, *, geometry: bake.Geometry, wanted: f
     )
     settings = tune.EncodeSettings(
         geometry,
-        budget=picture_budget(args),
+        budget=args.budget,
         cap=args.cap,
         reuse=bake.DEFAULT_REUSE if args.reuse == AUTO else float(args.reuse),
         upload_ceiling=args.upload_ceiling,
         dither=args.dither,
         system=args.target,
         menu=args.menu,
+        pace=film_pace(args),
     )
     rate_denoise = RATE_SEARCH_DENOISE if args.denoise == AUTO else float(args.denoise)
     fps = resolve_rate(args.fps, footage, settings, denoise=rate_denoise)
     room = room_per_frame(
-        max_banks=args.max_banks, frame_count=wanted * fps, fields=rate.fields_for(fps)
+        max_banks=args.max_banks,
+        frame_count=wanted * fps,
+        fields=rate.fields_for(fps),
+        pace=settings.pace,
     )
     denoise = resolve_denoise(args.denoise, footage, settings, fps=fps, max_per_frame=room)
     reuse = resolve_reuse(

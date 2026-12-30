@@ -8,13 +8,12 @@ from pathlib import Path
 
 import pytest
 
-from smsggmedia import psgplay, stream
+from smsggmedia import pacing, samples, stream, weave
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "tools" / "scripts" / "render_psg.py"
 FIELDS = 30
-TONE = bytes([0x8E, 0x0F, 0x90])
-RIGHT_ONLY = 0x0F
+FIELD_SECONDS = 1 / 59.9227
 
 
 def load():
@@ -33,16 +32,16 @@ def script():
     return load()
 
 
-def movie(tmp_path: Path, *, pan: int | None = None) -> Path:
-    first = (b"" if pan is None else stream.pan_run(pan)) + stream.psg_run(TONE)
-    blob = first + bytes([stream.END_FRAME]) + bytes([stream.END_FRAME]) * (FIELDS - 1)
+def movie(tmp_path: Path) -> Path:
+    empty = weave.weave(bytes([stream.END_FRAME]), pace=pacing.FULL)
+    fields = weave.filled([[empty]] * FIELDS, bytes([0x90]) * len(empty.slots) * FIELDS)
     path = tmp_path / "movie.bin"
-    path.write_bytes(blob)
+    path.write_bytes(b"".join(chunk for frame in fields for chunk in frame))
     return path
 
 
 class TestRenderingABakedFilm:
-    def test_a_master_system_film_renders_mono(self, script, tmp_path):
+    def test_the_audio_is_mono_and_lasts_as_long_as_the_fields(self, script, tmp_path):
         # Arrange
         out = tmp_path / "film.wav"
 
@@ -51,32 +50,21 @@ class TestRenderingABakedFilm:
 
         # Assert
         with wave.open(str(out)) as written:
-            assert (written.getnchannels(), written.getframerate()) == (1, psgplay.SAMPLE_RATE)
-
-    def test_a_game_gear_film_renders_both_sides(self, script, tmp_path):
-        # Arrange
-        out = tmp_path / "film.wav"
-
-        # Act
-        script.main([str(movie(tmp_path, pan=RIGHT_ONLY)), "--out", str(out), "--target", "gg"])
-
-        # Assert
-        with wave.open(str(out)) as written:
-            assert written.getnchannels() == 2
-
-    def test_the_audio_lasts_as_long_as_the_fields(self, script, tmp_path):
-        # Arrange
-        out = tmp_path / "film.wav"
-
-        # Act
-        script.main([str(movie(tmp_path)), "--out", str(out)])
-
-        # Assert
-        with wave.open(str(out)) as written:
+            form = (written.getnchannels(), written.getframerate())
             seconds = written.getnframes() / written.getframerate()
-        assert seconds == pytest.approx(
-            FIELDS * psgplay.TICKS_PER_FIELD / psgplay.TICK_HZ, abs=1e-3
-        )
+        assert form == (1, samples.RATE_HZ)
+        assert seconds == pytest.approx(FIELDS * FIELD_SECONDS, abs=1e-3)
+
+    def test_it_says_how_many_samples_it_played(self, script, tmp_path, capsys):
+        # Arrange
+        film = movie(tmp_path)
+        played = film.read_bytes().count(0x90)
+
+        # Act
+        script.main([str(film), "--out", str(tmp_path / "film.wav")])
+
+        # Assert
+        assert capsys.readouterr().out.endswith(f"film.wav: {played} samples\n")
 
     def test_a_missing_film_is_refused_by_name(self, script, tmp_path):
         # Arrange

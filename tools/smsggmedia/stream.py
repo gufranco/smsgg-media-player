@@ -3,22 +3,19 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Final
 
-from smsggmedia import console, smscolor, target
+from smsggmedia import console, pacing, smscolor, target
 
 END_CHUNK: Final = 0x00
 END_FRAME: Final = 0x01
 VRAM: Final = 0x02
 CLOSE: Final = target.NARROW_CLOSE
 CLOSE_WIDE: Final = target.WIDE_CLOSE
-PSG: Final = 0x06
-PAN: Final = 0x08
 NEXT_BANK: Final = 0xFF
+ENDS: Final = (END_CHUNK, END_FRAME)
 
 MAX_RUN: Final = 255
 VRAM_HEADER: Final = 4
 CLOSE_HEADER: Final = 2
-PSG_HEADER: Final = 2
-PAN_BYTES: Final = 2
 TERMINATOR: Final = 1
 
 CLOSE_BYTES: Final = smscolor.CRAM_BYTES
@@ -73,9 +70,22 @@ def split_runs(writes: list[Write], *, max_run: int = MAX_RUN) -> list[Write]:
     return runs
 
 
-def encode_chunks(writes: list[Write], *, budget: int, reserve: int = 0) -> list[bytes]:
-    longest = budget - reserve - VRAM_HEADER - TERMINATOR
-    runs = split_runs(writes, max_run=max(1, min(MAX_RUN, longest)))
+def run_cost(run: Write, pace: pacing.Pace | None = None) -> int:
+    if pace is None or run.target != VRAM:
+        return header_bytes(run.target) + len(run.data)
+    return -(-pace.run_cycles(len(run.data)) // pacing.BYTE_CYCLES)
+
+
+def _longest_run(room: int, pace: pacing.Pace | None) -> int:
+    probes = range(MAX_RUN if pace is None else MAX_RUN // pace.segment * pace.segment, 1, -1)
+    fitting = (size for size in probes if run_cost(Write(VRAM, 0, bytes(size)), pace) <= room)
+    return next(fitting, 1)
+
+
+def encode_chunks(
+    writes: list[Write], *, budget: int, reserve: int = 0, pace: pacing.Pace | None = None
+) -> list[bytes]:
+    runs = split_runs(writes, max_run=_longest_run(budget - reserve - TERMINATOR, pace))
     smallest = min((header_bytes(run.target) + 1 for run in runs), default=0)
     if runs and budget < smallest + TERMINATOR:
         msg = f"a budget of {budget} bytes cannot hold even one run"
@@ -83,14 +93,16 @@ def encode_chunks(writes: list[Write], *, budget: int, reserve: int = 0) -> list
 
     chunks: list[bytes] = []
     current = bytearray()
+    spent = 0
     for run in runs:
-        cost = header_bytes(run.target) + len(run.data)
+        cost = run_cost(run, pace)
         room = budget - (reserve if not chunks else 0)
-        if current and len(current) + cost + TERMINATOR > room:
+        if current and spent + cost + TERMINATOR > room:
             current.append(END_CHUNK)
             chunks.append(bytes(current))
-            current = bytearray()
+            current, spent = bytearray(), 0
         current += _emit(run)
+        spent += cost
 
     current.append(END_FRAME)
     chunks.append(bytes(current))
@@ -179,45 +191,3 @@ def pace(chunks: list[bytes], *, fields: int) -> list[bytes]:
         return chunks
     padding = [bytes([END_CHUNK])] * (fields - len(chunks))
     return padding + chunks
-
-
-def psg_run(data: bytes) -> bytes:
-    if not data:
-        msg = "a sound run holds at least one write; the player would send 256 for an empty one"
-        raise ValueError(msg)
-    if len(data) > MAX_RUN:
-        msg = f"a sound run holds at most {MAX_RUN} writes, got {len(data)}"
-        raise ValueError(msg)
-    return bytes([PSG, len(data)]) + data
-
-
-def pan_run(value: int) -> bytes:
-    if not 0 <= value < REGISTER_VALUES:
-        msg = f"a pan is one byte, got {value}"
-        raise ValueError(msg)
-    return bytes([PAN, value])
-
-
-def add_sound(
-    frames: list[list[bytes]], writes: list[bytes], pans: list[int | None] | None = None
-) -> list[list[bytes]]:
-    routes = pans or []
-    out: list[list[bytes]] = []
-    field = 0
-    for chunks in frames:
-        built: list[bytes] = []
-        for chunk in chunks:
-            data = writes[field] if field < len(writes) else b""
-            pan = routes[field] if field < len(routes) else None
-            built.append(_with_sound(chunk, data, pan))
-            field += 1
-        out.append(built)
-    return out
-
-
-def _with_sound(chunk: bytes, data: bytes, pan: int | None) -> bytes:
-    sound = (b"" if pan is None else pan_run(pan)) + (psg_run(data) if data else b"")
-    if not sound:
-        return chunk
-    carried = CLOSE_HEADER + close_bytes(chunk[0]) if chunk and chunk[0] in CLOSE_KINDS else 0
-    return chunk[:carried] + sound + chunk[carried:]

@@ -10,7 +10,7 @@ from typing import Final
 
 import numpy as np
 from fmvcore import capture as core
-from fmvcore import colour
+from fmvcore import colour, ffmpeg
 from fmvcore.capture import Played
 from fmvcore.traits import traits_of
 
@@ -68,18 +68,18 @@ SCREENS: Final = {
 
 
 def read_capture(path: Path, screen: Screen = SCREENS[target.MASTER_SYSTEM.name]) -> np.ndarray:
-    raw = subprocess.run(
-        ["ffmpeg", "-v", "error", "-i", str(path), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
-        capture_output=True,
-        check=True,
-    ).stdout
-    frame_bytes = screen.capture_height * screen.capture_width * 3
-    if not raw or len(raw) % frame_bytes:
+    info = ffmpeg.probe(path)
+    if (info.width, info.height) != (screen.capture_width, screen.capture_height):
         msg = (
             f"{path} is not a {screen.capture_width}x{screen.capture_height} mednafen recording "
             f"of the {screen.console} picture"
         )
         raise ValueError(msg)
+    raw = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", str(path), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+        capture_output=True,
+        check=True,
+    ).stdout
     shape = (-1, screen.capture_height, screen.capture_width, 3)
     whole = np.frombuffer(raw, dtype=np.uint8).reshape(shape)
     return whole[:, screen.capture_top : screen.capture_top + screen.height]

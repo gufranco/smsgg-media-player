@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Final
 
 import numpy as np
 import numpy.typing as npt
 from fmvcore import source
 
-from smsggmedia import bake, dials, limits, output
+from smsggmedia import bake, dials, limits, output, pacing, weave
 
 P90: Final = 0.9
 MOST_MERGED_SHOWN: Final = 3
@@ -23,15 +23,24 @@ class Baked:
     unshown_tail: int
     dither: float
     sources: list[npt.NDArray[np.uint8]]
-    sound_writes: int = 0
-    pan_writes: int = 0
+    woven: list[list[weave.Woven]] = field(default_factory=list)
+    pace: pacing.Pace | None = None
     bars: source.Bars | None = None
     keys: tuple[int, ...] = (0,)
+
+    @property
+    def samples(self) -> int:
+        return sum(len(chunk.slots) for frame in self.woven for chunk in frame)
 
 
 def most_merged(per_frame: list[int]) -> list[int]:
     ranked = sorted(range(len(per_frame)), key=lambda index: -per_frame[index])
     return [index for index in ranked[:MOST_MERGED_SHOWN] if per_frame[index] > 0]
+
+
+def sample_rate(baked: Baked) -> float:
+    fields = sum(len(chunks) for chunks in baked.fields)
+    return baked.samples * limits.NTSC_FIELD_HZ / fields
 
 
 def build_report(
@@ -44,8 +53,8 @@ def build_report(
         "reuse": settled.reuse,
         "dither": baked.dither,
         "fps": settled.fps,
-        "sound_writes": baked.sound_writes,
-        "pan_writes": baked.pan_writes,
+        "samples": baked.samples,
+        "sample_hz": round(sample_rate(baked)),
         "bars": list(baked.bars) if baked.bars is not None else None,
     }
 

@@ -3,19 +3,24 @@
 #include "fmv/assert.h"
 #include "fmv/seek.h"
 
-#define BANK_WINDOW 0x8000u
-#define BANK_SELECT 0xFFFFu
-#define BANK_END    0xC000u
+#define BANK_WINDOW   0x8000u
+#define BANK_SELECT   0xFFFFu
+#define BANK_END      0xC000u
+#define VOICE_PSG     0x7Fu
+#define VOICE_NOWHERE 0xC0u
 
 volatile u16 movie_cursor;
 volatile u8 movie_bank;
 volatile u8 movie_kind;
 volatile u8 movie_last_bank;
-volatile u8 movie_muted;
+volatile u8 movie_voice_port;
+static volatile u8 movie_muted;
 volatile u16 movie_defers;
 static volatile u16 movie_frames;
 
 void movie_replay(void);
+void movie_rest(void);
+void movie_settle(void);
 
 void fmv_movie_start(u8 first_bank, u8 bank_count)
 {
@@ -29,6 +34,18 @@ void fmv_movie_start(u8 first_bank, u8 bank_count)
     movie_kind = FMV_CHUNK_MORE;
     movie_frames = 0u;
     movie_defers = 0u;
+    fmv_movie_set_muted(movie_muted);
+    movie_settle();
+}
+
+void fmv_movie_rest(void)
+{
+    movie_rest();
+}
+
+void fmv_movie_settle(void)
+{
+    movie_settle();
 }
 
 void fmv_movie_chunk(void)
@@ -56,6 +73,7 @@ u16 fmv_movie_frames(void)
 void fmv_movie_set_muted(u8 muted)
 {
     movie_muted = muted;
+    movie_voice_port = muted != 0u ? VOICE_NOWHERE : VOICE_PSG;
 }
 
 u8 fmv_movie_muted(void)
@@ -83,4 +101,5 @@ void fmv_movie_seek(const fmv_key *key)
     movie_cursor = (u16)(BANK_WINDOW + key->offset);
     movie_kind = FMV_CHUNK_MORE;
     movie_frames = key->frame;
+    movie_settle();
 }

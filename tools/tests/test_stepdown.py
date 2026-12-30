@@ -2,9 +2,12 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from smsggmedia import stepdown
+import pytest
+
+from smsggmedia import pacing, stepdown
 
 Rung = stepdown.Rung
+HALF = pacing.HALF
 
 
 def banks_at(rung: stepdown.Rung) -> int:
@@ -12,7 +15,7 @@ def banks_at(rung: stepdown.Rung) -> int:
 
 
 class TestRungs:
-    def test_slower_rates_come_first_then_one_silent_rung(self):
+    def test_half_the_sound_rate_comes_first_then_slower_pictures_then_silence(self):
         # Arrange
         settled = 10.0
 
@@ -21,11 +24,12 @@ class TestRungs:
 
         # Assert
         assert steps == [
-            Rung(8.0, False),
-            Rung(6.0, False),
-            Rung(5.0, False),
-            Rung(4.0, False),
-            Rung(3.0, False),
+            Rung(10.0, False, HALF),
+            Rung(8.0, False, HALF),
+            Rung(6.0, False, HALF),
+            Rung(5.0, False, HALF),
+            Rung(4.0, False, HALF),
+            Rung(3.0, False, HALF),
             Rung(3.0, True),
         ]
 
@@ -39,7 +43,7 @@ class TestRungs:
         # Assert
         assert steps == [Rung(4.0, True), Rung(3.0, True)]
 
-    def test_at_the_slowest_rate_only_dropping_sound_is_left(self):
+    def test_at_the_slowest_rate_sound_is_halved_before_it_is_dropped(self):
         # Arrange
         settled = 3.0
 
@@ -47,7 +51,7 @@ class TestRungs:
         steps = stepdown.rungs(settled, sound=True)
 
         # Assert
-        assert steps == [Rung(3.0, True)]
+        assert steps == [Rung(3.0, False, HALF), Rung(3.0, True)]
 
     def test_a_silent_film_at_the_slowest_rate_has_nowhere_to_go(self):
         # Arrange
@@ -69,7 +73,7 @@ class TestSearch:
         found = stepdown.search(steps, banks_at, lambda banks: banks <= 5)
 
         # Assert
-        assert found == (Rung(5.0, False), 5)
+        assert found == (Rung(5.0, False, HALF), 5)
 
     def test_dropping_sound_is_the_last_resort(self):
         # Arrange
@@ -105,6 +109,26 @@ class TestSearch:
 
         # Assert
         assert len(baked) == len(set(baked))
+
+
+class TestDescribing:
+    @pytest.mark.parametrize(
+        ("pace", "banks", "expected"),
+        [
+            (pacing.FULL, 62, "stepped down to 8 fps to fit 62 banks"),
+            (pacing.HALF, 62, "stepped down to 8 fps with 3925 Hz sound to fit 62 banks"),
+            (None, 1, "stepped down to 8 fps without sound to fit 1 bank"),
+        ],
+    )
+    def test_it_names_the_rate_and_what_happened_to_the_sound(self, pace, banks, expected):
+        # Arrange
+        rung = Rung(8.0, pace is None, HALF)
+
+        # Act
+        said = stepdown.describe(rung, pace=pace, banks=banks)
+
+        # Assert
+        assert said == expected
 
 
 CANDIDATES = (0.008, 0.004, 0.002, 0.001)

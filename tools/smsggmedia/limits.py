@@ -4,7 +4,7 @@ from typing import Final
 
 from fmvcore import dither
 
-from smsggmedia import console, psgsound, stream, target
+from smsggmedia import console, stream, target
 
 BANK_BYTES: Final = 16 * 1024
 
@@ -13,11 +13,6 @@ FIELD_CYCLES: Final = console.NTSC_LINES * CYCLES_PER_LINE
 VDP_WRITE_CYCLES: Final = 30
 FIELD_PAYLOAD_BYTES: Final = FIELD_CYCLES // VDP_WRITE_CYCLES
 CLOSE_RESERVE: Final = stream.CLOSE_HEADER + stream.CLOSE_BYTES
-
-SOUND_WRITE_CYCLES: Final = 34
-SOUND_RESERVE: Final = -(
-    -(stream.PSG_HEADER + psgsound.MAX_FIELD_WRITES) * SOUND_WRITE_CYCLES // VDP_WRITE_CYCLES
-)
 
 DEFAULT_BUDGET: Final = 1800
 MEASURED_FIELD_BUDGET: Final = 1900
@@ -41,13 +36,9 @@ CODE_BANKS: Final = 2
 DEFAULT_MAX_BANKS: Final = 64 - CODE_BANKS
 
 
-def sound_reserve(system: target.Target) -> int:
-    return SOUND_RESERVE + (stream.PAN_BYTES if system.stereo else 0)
-
-
 def close_reserve(system: target.Target) -> int:
     return stream.CLOSE_HEADER + stream.close_bytes(system.close_kind)
 
 
-def budget_floor(system: target.Target, *, sound: bool) -> int:
-    return close_reserve(system) * 2 + (sound_reserve(system) if sound else 0)
+def budget_floor(system: target.Target) -> int:
+    return close_reserve(system) * 2

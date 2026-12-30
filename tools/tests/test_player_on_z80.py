@@ -8,7 +8,6 @@ from replayz80 import (
     ASSERT_COLOUR,
     ASSERT_LINE,
     BACKDROP_ENTRY,
-    BAD,
     BANK_END,
     FIRST_BANK,
     INSIDE,
@@ -17,12 +16,11 @@ from replayz80 import (
     PSG_ATTENUATE_ALL,
     SOUND_FLOOR,
     SOUND_PORT,
-    SOUND_WRITES,
+    STEADY_TONES,
     palette_writes,
     replay,
     run_until_halted,
     silence,
-    sounded_film,
 )
 from z80vdp import ROOT, call, load
 
@@ -74,7 +72,27 @@ class TestTheSoundChipIsSilenced:
         speaker = silence(built)
 
         # Assert
-        assert speaker.writes == expected
+        assert speaker.writes[: len(expected)] == expected
+
+    def test_the_three_tones_then_hold_a_steady_level(self, built):
+        # Arrange
+        expected = [(SOUND_PORT, value) for value in STEADY_TONES]
+
+        # Act
+        speaker = silence(built)
+
+        # Assert
+        assert speaker.writes[len(PSG_ATTENUATE_ALL) :] == expected
+
+    def test_its_writes_keep_the_sound_floor(self, built):
+        # Arrange
+        floor = SOUND_FLOOR
+
+        # Act
+        speaker = silence(built)
+
+        # Assert
+        assert min(later - earlier for earlier, later in pairwise(speaker.stamps)) >= floor
 
 
 class TestAnAssertionHalt:
@@ -113,73 +131,7 @@ class TestTheRomHeader:
         assert stamped == b"SDSC" + bytes([bcd(int(declared[1])), bcd(int(declared[2]))])
 
 
-class TestASoundRun:
-    def test_the_writes_reach_the_sound_port_in_order(self, built):
-        # Arrange
-        lines = [INSIDE]
-
-        # Act
-        ports, _, _ = replay(built, lines, data=sounded_film())
-
-        # Assert
-        assert [value for _, value in ports.sound()] == list(SOUND_WRITES)
-
-    def test_consecutive_sound_writes_keep_the_floor(self, built):
-        # Arrange
-        lines = [INSIDE]
-
-        # Act
-        ports, _, _ = replay(built, lines, data=sounded_film())
-
-        # Assert
-        stamps = [cycle for cycle, _ in ports.sound()]
-        assert min(later - earlier for earlier, later in pairwise(stamps)) >= SOUND_FLOOR
-
-    def test_the_picture_after_the_sound_still_arrives(self, built):
-        # Arrange
-        lines = [INSIDE]
-
-        # Act
-        ports, _, _ = replay(built, lines, data=sounded_film())
-
-        # Assert
-        assert ports.data()[: len(PAYLOAD)] == list(PAYLOAD)
-
-
-class TestAMutedSoundRun:
-    def test_nothing_reaches_the_sound_port(self, built):
-        # Arrange
-        lines = [INSIDE]
-
-        # Act
-        ports, _, _ = replay(built, lines, data=sounded_film(), muted=True)
-
-        # Assert
-        assert ports.sound() == []
-
-    def test_the_picture_after_the_skipped_run_still_arrives(self, built):
-        # Arrange
-        lines = [INSIDE]
-
-        # Act
-        ports, _, _ = replay(built, lines, data=sounded_film(), muted=True)
-
-        # Assert
-        assert ports.data() == list(PAYLOAD) + list(PALETTE)
-
-
-class TestAPanRunOnTheMasterSystem:
-    def test_it_is_refused_as_a_kind_the_player_does_not_know(self, built):
-        # Arrange
-        lines = [INSIDE]
-        data = bytes([stream.PAN, 0xEF, stream.END_FRAME])
-
-        # Act
-        ports, memory, names = replay(built, lines, data=data)
-
-        # Assert
-        assert (memory.read8(names["_movie_kind"]), ports.pans()) == (BAD, [])
-
+class TestTheMemoryControlMirror:
     def test_silencing_the_psg_never_writes_the_memory_control_mirror(self, built):
         # Arrange
         routine = "_fmv_psg_silence"

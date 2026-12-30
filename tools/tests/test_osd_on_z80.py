@@ -288,6 +288,19 @@ class TestStateAndTick:
         # Assert
         assert pixels(session.vdp, TEXT_NUMBERS) == expected_pixels(">      0:05/0:10")
 
+    def test_a_tick_uploads_only_the_tiles_whose_text_changed(self, built):
+        # Arrange
+        session = shown(built, view(elapsed=fields(1), total=fields(100)))
+        session.poke(WHERE, fields(2).to_bytes(4, "little"))
+        before = session.vdp.writes
+
+        # Act
+        request_and_draw(session, "_fmv_osd_tick")
+
+        # Assert
+        assert session.vdp.writes - before == TILE_BYTES
+        assert pixels(session.vdp, TEXT_NUMBERS) == expected_pixels(">      0:02/1:40")
+
     def test_a_tick_moves_the_knob(self, built):
         # Arrange
         session = shown(built, view(elapsed=0, total=180))

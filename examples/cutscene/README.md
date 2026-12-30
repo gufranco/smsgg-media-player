@@ -12,9 +12,9 @@ the baker emitted. The bundle's own guide shows the same few lines.
 ## What it does
 
 1. Silences the PSG and clears the screen with `fmv_screen_rest`.
-2. Plays the film one chunk per vertical blank until its last frame, and
-   stops early on a bad chunk.
-3. Calls `fmv_screen_rest` again, so the last note stops with the picture,
+2. Plays the film one chunk a field, with `fmv_movie_rest` playing the sound
+   in between, until its last frame, and stops early on a bad chunk.
+3. Calls `fmv_screen_rest` again, so the sound stops with the picture,
    and waits there.
 
 Step 3 is the part that matters. The game gets the machine back after the

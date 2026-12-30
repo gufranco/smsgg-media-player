@@ -21,6 +21,7 @@ void fmv_osd_open(void);
 void fmv_osd_tick(void);
 void fmv_osd_state(void);
 void fmv_osd_close(void);
+bool fmv_osd_idle(void);
 void fmv_osd_work(const fmv_osd_view *view);
 void fmv_osd_show(const fmv_osd_view *view);
 

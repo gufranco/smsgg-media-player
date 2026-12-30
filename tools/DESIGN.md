@@ -118,7 +118,7 @@ its width rather than gaining bars.
 
 A `--budget` below what a field of the chosen console needs is refused before
 anything is decoded: twice its closing run, 68 bytes on the Master System and
-132 on the Game Gear, plus the sound share when the film has sound. The flag
+132 on the Game Gear. The flag
 alone cannot check it, because the floor depends on `--target`.
 
 A `--duration` that runs past the end of the source is cut to the source, so
@@ -178,8 +178,9 @@ and the contrast guard on, and set at 1.3 times the measurement, the headroom
 the Master System ceilings carry. The Game Gear's displayed error is between
 a third and a thirteenth of the Master System's on the same film, 2.8 times
 lower on the synthetic clip and 13.1 on the cartoon, because its 4096 colours
-sit far closer to the source; it spends 4 to 5 banks a second against the
-Master System's 2.5 to 5.
+sit far closer to the source. The film's sound adds about half a bank a second
+on either console and leaves the displayed error unchanged, which is why the
+cartoon's Master System ceiling is 4 banks a second.
 
 ### [`smsggmedia/bakereport.py`](smsggmedia/bakereport.py)
 
@@ -205,6 +206,13 @@ with `--Werror`, as the player does, and rebuilds when a target file
 changes.
 `examples/cutscene` is a game built from a fresh bundle, and CI builds it from
 a Master System bundle and from a Game Gear one.
+
+### [`smsggmedia/film.py`](smsggmedia/film.py)
+
+Bake one film at settled dials: decode the window, burn the subtitles, encode
+the pictures on the source's clock, move the closing runs into the blank and
+weave the places for sound samples. `cartridge` calls it once for every rung
+it tries and fills the samples only for the bake it keeps.
 
 ### [`smsggmedia/captions.py`](smsggmedia/captions.py)
 
@@ -366,8 +374,9 @@ next vblank and costs two fields. A capture compared field by field against
 the replay oracle shows that directly: one missed vertical blank and every
 later field is offset, so the capture stops repeating the stream.
 
-The player never enables the line interrupt, and its sound writes take a
-few hundred T-states a field, so the field is free for the paced loop. Swept on popeye-for-president from 60 s
+The player never enables the line interrupt. A sound sample costs 45 T-states
+between blocks of picture, and `stream.run_cost` charges it to the budget, so
+a field with sound carries less picture and still ends on time. Swept on popeye-for-president from 60 s
 for 12 s, with 48 sampled fields compared each time:
 
     budget                    600    800   1000   1200   1400   1600   1900
@@ -961,104 +970,92 @@ The shape of the console's palette memory: two palettes of 16 entries, 32
 bytes of CRAM on the Master System, and the RGB axis every frame carries. The
 colour codec itself is `lattice`, so nothing about a colour lives here twice.
 
-### [`smsggmedia/psgpan.py`](smsggmedia/psgpan.py)
+### [`smsggmedia/pacing.py`](smsggmedia/pacing.py)
 
-Route each PSG channel to the left, the right or both, for the Game Gear.
+The two sample rates and what every part of the replay costs in T-states.
 
-The Game Gear sends each of the four PSG channels to the left and right
-headphone through port `$06`: bits 0 to 3 enable channels 0 to 3 on the
-right and bits 4 to 7 on the left, per SMS Power's SN76489 page. The speaker
-is mono and ignores it.
+`FULL` plays a sample about every two raster lines, 7,850 Hz, with 16 bytes
+of picture between two of them; `HALF` plays one every four lines, 3,925 Hz,
+with 32. Each names its run kinds, its low-pass cutoff and its costs. The
+cycle constants are counted from the instructions in `src/replay.s`, and
+`tests/test_samples_on_z80.py` holds them there: the built replay runs on a
+Z80 and every sample must land within 12 T-states of the schedule.
 
-The tones come from the mixed soundtrack as on the Master System, so the
-writes are identical on both consoles. A register model replays those writes
-to learn which divider each channel holds, and the left and right spectra at
-that frequency decide its side: 80% of the energy on one side routes it there
-alone, anything less keeps it on both. Noise is routed by the 4 to 10 kHz band,
-and only while its attenuator is open, because a muted channel would otherwise
-be steered by window leakage from the tones.
+### [`smsggmedia/weave.py`](smsggmedia/weave.py)
 
-A routing takes effect after it has held for 6 fields, a tenth of a second.
-Without the hold Sintel's trailer flipped sides on 818 of 1,797 fields over
-thirty seconds, which jitters in the ear; with it the same passage changes
-routing 19 times. The pan is rewritten every 60 fields like the tones, so a
-seek finds the right sides within a second, and the player writes `$FF` to
-the port whenever it silences the PSG, since SMS Power states no power-on
-value.
+Put the places for samples into a field's stream, and know when each plays.
 
-The run is kind `0x08`, the pan byte alone, and only a Game Gear stream
-carries it. On a Master System an even port below `$40` reaches the memory
-control register, so the Master System player refuses the kind as corrupt
-rather than write it.
+A field is rewritten in four parts: a sample, the closing run, the picture
+runs with a sample ahead of every segment, and the rest of the field, where
+the player plays the samples left over once the picture is done. The run kinds
+are `0x09`, one sample; `0x0A` and `0x0B`, picture with a sample every 16 or
+32 bytes; and `0x0C` and `0x0D`, the samples of the rest, which follow the
+end marker and name the raster line the first one waits for.
 
-### [`smsggmedia/psgsound.py`](smsggmedia/psgsound.py)
+Every slot carries the T-state it plays at, counted from the interrupt. A film
+is woven before its samples are chosen, because only then are those moments
+known. A field that opens a bank starts 197 T-states later, so the weaving
+follows the same packing the bank writer will use.
 
-Turn a soundtrack into the PSG register writes the player sends once a field.
+`AFTER_CYCLES` is the time the player needs between the end of the picture and
+the first sample of the rest. Swept on the whole ROM run on a model of the
+console, 850 T-states measured best on both consoles, 21.9 dB on the Master
+System and 21.8 on the Game Gear against 20.3 and 20.6 at 1,150, and at 550
+the player arrived late and lost samples. The NTSC V counter counts lines 213
+to 218 twice, as SMS Power's counter table lists it, so a rest that would
+start on lines 217 to 224 plays a few samples in a row first: a wait on a
+repeated line starts at the wrong one, which left a gap of 4,255 T-states.
+
+### [`smsggmedia/samples.py`](smsggmedia/samples.py)
+
+Turn a soundtrack into the level the chip should hold at each sample.
 
 The soundtrack comes from the core's
 [`fmvcore/sound.py`](../fmv-core-python/fmvcore/sound.py), which keeps a sound
-track that starts after the picture on time.
+track that starts after the picture on time, and through the core's
+conditioning, which evens out the loudness. It is cut at 3.5 kHz, or 1.75 kHz
+at the half rate, below half of the sample rate.
 
-The PSG has three square-wave tone channels and a noise channel, each with a
-4-bit attenuator in 2 dB steps. Every field the module takes a 2,048-sample
-Hann window of the soundtrack at 22,050 Hz, centred on the field, and finds
-up to three spectral peaks between 40 Hz and 4 kHz, a semitone or more apart,
-skipping any peak that sits on the 2nd to 8th harmonic of one already chosen.
-Each peak is refined between bins, and a note within 1.5 semitones of a
-channel's last note stays on that channel; within 0.6% it keeps the old
-divider, so a held note costs no writes. A note below the 10-bit divider's
-109 Hz floor plays at the floor.
+Samples are not evenly spaced and each level holds until the next, so taking
+the soundtrack's value at each moment colours the sound. `solved` instead
+finds the levels whose staircase, low-passed, comes back to the soundtrack.
+The chip's output is never below silence, so the wave rides on a level that
+follows its own envelope: quiet passages sit low, where the volume steps are
+finest.
 
-Volume follows the field's RMS loudness against the loudest field within 8
-seconds either side, floored at 5% of the film's loudest, so a quiet scene is
-lifted rather than muted. Each tone takes the square root of its share of the
-three peaks' magnitude. Noise follows the share of the spectrum between 4 and
-10 kHz at the same level. Against the previous encoder, which scaled every
-peak to the film's single loudest peak, a mel-spectrogram comparison of the
-rendered PSG output against the source raised the loudness-envelope
-correlation from 0.62 to 0.87 on Sintel, 0.44 to 0.77 on Popeye and 0.39 to
-0.81 on Hong Kong Evening. A-weighting the peak choice made every film worse
-and is not used.
+### [`smsggmedia/voices.py`](smsggmedia/voices.py)
 
-Only registers that changed are written, so a held note costs nothing after
-its first field. Every `REFRESH_FIELDS` fields, about once a second, the whole
-register state is written again, because the player silences the PSG on pause
-and skips sound runs while muted, and a held note would otherwise stay silent
-after either ends. The first field of every seek point refreshes too, along
-with the Game Gear's pan, because a seek silences the PSG and centres it, and
-without this the sound came back up to a second after the picture. A pause or
-an unmute still takes up to a second: the player keeps no copy of the
-registers, and keeping one would add work to the replay's sound run. A field writes at most 11 bytes: the noise mode on a
-refresh field, two bytes a tone, one attenuator a channel. The cartridge takes
-`limits.SOUND_RESERVE` from the field budget for them, the run's 13 bytes at
-34 T-states each, measured in 30 T-state transfer bytes.
+Choose the volume write each sample makes.
 
-This is tone synthesis, not sample playback: speech and dense mixes come out
-as tones. Sample playback through the attenuators is the alternative the
-sound plan measures, and it would rewrite the replay's timing.
+A tone register of 0 or 1 holds a channel's output at one level, as SMS
+Power's SN76489 page states, and sample playback on this chip rests on that.
+Each channel then has 16 volumes 2 dB apart, and one write a sample moves one
+channel, so the output is the sum of three. A beam search 48 states wide
+follows the wanted level, each write costing the squared distance held for as
+long as the sample lasts. In the console model three channels came out about
+7 dB cleaner than one, and the owner preferred them by ear on both consoles.
+Ties are taken in index order, never by `np.argpartition`, so every machine
+bakes the same bytes.
+
+### [`smsggmedia/soundtrack.py`](smsggmedia/soundtrack.py)
+
+Play a film's soundtrack into the slots its picture leaves.
+
+The sound is delayed by the fields the schedule holds before the first frame
+completes, so it starts with the picture. The first three samples of every
+seek point set channels 0, 1 and 2, because a jump silences the chip and the
+search would otherwise count on volumes nobody set.
 
 ### [`smsggmedia/psgplay.py`](smsggmedia/psgplay.py)
 
-Play a baked stream's PSG writes back as sound, so a bake can be heard
-without a console.
+Play a baked stream's samples back as sound, so a bake can be heard without a
+console.
 
-It follows the SN76489 as SMS Power describes it: the clock divided by 16,
-each tone a square wave flipping every time its 10-bit counter runs out, so
-register `$0FE` plays 440.4 Hz; a register of 0 or 1 holding the output
-high; the noise channel counting `$10`, `$20` or `$40`, or tone 2's period,
-and shifting a 16-bit register tapped at bits 0 and 3 on every second count,
-reset to `$8000` by any noise write; and 2 dB of attenuation a step, 15
-silent. A latch byte sets a register's low 4 bits and a data byte a tone's
-high 6, as the chip does. Each field's writes land at its start, as the
-player sends them before the picture, and the Game Gear's stereo byte routes
-each channel to the left and right side.
-
-It works field by field rather than tick by tick: a tone's toggles are a
-closed form of its period and phase, and only the noise register steps in a
-loop, about a hundred shifts a field, so four minutes render in seconds. The
-state is immutable: every write and every field returns a new chip and new
-voices. It is a model, so it hears what the stream asks for, never the analog
-stage of a real console, and the console stays the verdict.
+It reads the stream as the player does, puts each sample at the T-state the
+replay writes it, and holds the sum of the three channels until the next one.
+A slow average is taken away, as the console's coupling capacitor does. It is
+a model, so it hears what the stream asks for, never the analog stage of a
+real console, and the console stays the verdict.
 
 ### [`smsggmedia/stepdown.py`](smsggmedia/stepdown.py)
 
@@ -1066,14 +1063,17 @@ Step a bake down until it fits the cartridge.
 
 The dials already size each frame to the bank ceiling, so most films fit at
 the rate they settle on. When one does not, `cartridge.bake_to_fit` walks the
-rungs below that rate: every slower candidate rate with sound, then the
-slowest without it, because sound costs the picture only 15 bytes a field, 17
-on the Game Gear with its pan run, and
-so is the last thing worth giving up. Each rung re-settles denoise and reuse
+rungs below that: half the sample rate at the settled frame rate, because a
+duller sound is a smaller loss than a slower picture and frees about 60 bytes
+a field; then every slower candidate rate at the half sample rate; then the
+slowest without sound. When a half-rate rung fits, the same dials are baked
+once more at the full rate, which is kept if it fits too: a slower picture may
+have left the room. With `--fps` given, only the half sample rate is tried. Each rung re-settles denoise and reuse
 at its own rate and bakes in full. `fmvcore.ladder.first_fit`, the search the
 Neo Geo player uses for its tiers, finds the best rung that fits while baking
 as few as it can, and each rung is baked at most once. A frame rate given with
-`--fps` is never stepped down: the bake refuses with the shortfall instead.
+`--fps` never drops frames: past the half sample rate the bake refuses with
+the shortfall instead.
 
 `coarsened` runs before any slower rate is tried. A bake with a measured reuse
 that overruns the cartridge is baked again at each coarser candidate in turn,
@@ -1281,7 +1281,9 @@ The listing is read and walked by
 [`fmvcore/sdccz80.py`](../fmv-core-python/fmvcore/sdccz80.py) and
 [`fmvcore/writetiming.py`](../fmv-core-python/fmvcore/writetiming.py), which
 take the cycle counts from the assembler and follow every branch, call and
-return. This module holds what is the Master System's: the VDP ports, the 29
+return. An `outi` at a label starting with `fmvsound` writes a
+sample to the PSG and is no VDP write, though its port sits in a register the
+walk cannot read. This module holds what is the Master System's: the VDP ports, the 29
 and 16 T-state floors, the guarded blank copy, and which listings the build
 produced.
 
@@ -1433,7 +1435,9 @@ Compare an emulator capture with the film it was baked from, field by field.
 Record the ROM first, windowed and without sound, then run from the repository
 root:
 
-    mednafen -video.fs 0 -sound 0 -qtrecord /tmp/run.mov build/smsggmedia.sms
+    mednafen -video.fs 0 -sound 0 \
+        -qtrecord.w_double_threshold 0 -qtrecord.h_double_threshold 0 \
+        -qtrecord /tmp/run.mov build/smsggmedia.sms
     uv --project tools run python tools/scripts/compare_capture.py \
         --capture /tmp/run.mov --source film.mp4 --start 60 --json /tmp/report.json
 
@@ -1468,19 +1472,20 @@ Make the README's demo GIFs, one per console, from one window of a film.
         sintel-demo.mp4 --duration 6 --out readme
 
 Both consoles are baked from the same window with the same flags, and any
-flag the script does not know is passed to both bakes. Each GIF frame is one
-film frame as the replay oracle draws it from that cartridge's stream, the
-picture alone, at the frame rate the bakes settled on, and both GIFs are cut
-to the shorter film, so frame n shows the same moment in each. A bake that
+flag the script does not know is passed to both bakes. Each GIF frame is what
+the replay oracle shows at the end of one film slot of that cartridge's
+stream, the picture alone, at the frame rate the bakes settled on. A slot that
+brought no new picture shows the one before it again, as the console does, and
+both GIFs are cut to the shorter film, so frame n shows the same moment in
+each. A bake that
 settles on a different rate per console is refused. The GIF palette is built
 from the exact colours the frames show, because `palettegen` moved some of
 them by a level even with 136 colours in use; a demo of more than 256
 colours is refused rather than rounded.
 
-The oracle stands in for a capture because the player draws its position
-bar over the first three seconds of every play. A headless mednafen capture
-of each demo cartridge matched its stream pixel for pixel on every field
-after the bar hid, 157 on the Master System and 156 on the Game Gear.
+A headless mednafen capture of each demo cartridge matched its stream pixel
+for pixel on every field from the first picture to the last, 352 on the Master
+System and 351 on the Game Gear.
 
 ### [`scripts/menu_art.py`](scripts/menu_art.py)
 
@@ -1494,9 +1499,8 @@ shared art reaches this player through one command.
 
 ### [`scripts/render_psg.py`](scripts/render_psg.py)
 
-Write a baked film's sound as a WAV through `smsggmedia.psgplay`: mono for
-the Master System, the two headphone sides for `--target gg`. A missing film
-is refused by name. It reads the stream the baker writes, `assets/movie.bin`
+Write a baked film's sound as a mono WAV through `smsggmedia.psgplay`. A
+missing film is refused by name. It reads the stream the baker writes, `assets/movie.bin`
 by default, so what plays is what the cartridge carries.
 
 ### [`scripts/trace_vdp.py`](scripts/trace_vdp.py)
@@ -1721,8 +1725,32 @@ checks on the Game Gear ROM, whose closing run is 64 bytes: outside the window
 no palette byte and no flip reaches the VDP, with the guard patched out all
 64 do, and every byte keeps its floor.
 [`tests/test_player_on_z80.py`](tests/test_player_on_z80.py) holds the rest
-of the replay: the overlay inks, sound and pan runs, the assertion halt and
-the SDSC header.
+of the replay: silencing the chip, the assertion halt and the SDSC header.
+
+### [`tests/test_samples_on_z80.py`](tests/test_samples_on_z80.py)
+
+Run both built replays over fields the baker wove, at both sample rates, and
+hold every sample to the moment the baker expects, eight lines at most from
+the last, with the picture whole and every port at its floor. Muted, nothing
+reaches the PSG and the picture keeps its timing to the T-state.
+
+### [`tests/test_sound_on_z80.py`](tests/test_sound_on_z80.py)
+
+Play each built cartridge from power-on, with a film of nothing but samples,
+and press the buttons a viewer presses. Up, pause and button 2 leave every
+channel attenuated and no write behind them, a jump is silent until its point
+plays, and a stream the player cannot read ends in silence.
+[`tests/consolez80.py`](tests/consolez80.py) is the console around the Z80:
+the mapper, the frame interrupt, the V counter, the pad and the pause input.
+The same tests hold the menu to its cost: under a tenth of the sound while it
+is up, nothing while it is hidden.
+
+### [`tests/test_rest_on_z80.py`](tests/test_rest_on_z80.py)
+
+Run the routine that plays the samples left after the picture, with a raster
+that moves with the Z80's clock: it waits for the line the baker named, keeps
+the period, skips samples whose moment has passed, and returns on the vertical
+blank.
 
 ### [`tests/test_screen_on_z80.py`](tests/test_screen_on_z80.py)
 
@@ -1740,7 +1768,8 @@ themselves.
 ### [`tests/test_make_demos.py`](tests/test_make_demos.py)
 
 Bake a generated clip for both consoles through the demo script and read the
-GIFs back: each at its console's size, both with the same frame count, and a
+GIFs back: each at its console's size, both with the same frame count, a slot
+without a new picture showing the last one again, and a
 GIF of random colours decoded back to the same pixels.
 
 ### [`tests/test_schedule.py`](tests/test_schedule.py)

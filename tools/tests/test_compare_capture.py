@@ -179,6 +179,20 @@ class TestTheReport:
             f"{video} is not a 256x240 mednafen recording of the Master System picture"
         )
 
+    def test_a_recording_at_twice_the_size_is_refused_by_name(self, gate, tmp_path):
+        # Arrange
+        video = tmp_path / "doubled.mkv"
+        lossless(video, np.zeros((2, 480, 512, 3), dtype=np.uint8))
+
+        # Act
+        with pytest.raises(ValueError) as refused:
+            gate.read_capture(video)
+
+        # Assert
+        assert str(refused.value) == (
+            f"{video} is not a 256x240 mednafen recording of the Master System picture"
+        )
+
 
 def _argv(made: Path, out: Path) -> list[str]:
     return [

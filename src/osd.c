@@ -33,6 +33,7 @@
 #define OSD_WIDE_SECONDS   600u
 #define OSD_MAX_SECONDS    (99u * OSD_SECONDS + OSD_SECONDS - 1u)
 #define OSD_NARROW_SECONDS (9u * OSD_SECONDS + OSD_SECONDS - 1u)
+#define OSD_UNDRAWN        0xFFu
 #define OSD_INK_LINES      10u
 #define OSD_ART_LINES      38u
 #define OSD_CLOCK_LINES    98u
@@ -61,6 +62,8 @@ static u8 osd_tile[FMV_GLYPH_TILE_BYTES];
 static u8 osd_cells[OSD_CELLS];
 static u16 osd_total;
 static u8 osd_filled;
+static u8 osd_drawn_cells[OSD_CELLS];
+static u8 osd_drawn_fill;
 static u8 osd_next = OSD_STEP_DONE;
 static bool osd_visible;
 
@@ -202,12 +205,31 @@ static void osd_place(void)
     fmv_vdp_write(OSD_SAT_Y, FMV_VDP_VRAM_WRITE, ys, (u8)sizeof ys);
 }
 
+static void osd_forget(void)
+{
+    u8 at;
+
+    static_assert(FMV_GLYPH_BLANK < OSD_UNDRAWN, "no blank cell stands for an undrawn one");
+    static_assert(OSD_BAR_SPAN < OSD_UNDRAWN, "no knob position stands for an undrawn bar");
+    for (at = 0u; at < OSD_CELLS; at++) {
+        osd_drawn_cells[at] = OSD_UNDRAWN;
+    }
+    osd_drawn_fill = OSD_UNDRAWN;
+}
+
 static void osd_upload_text(u8 column)
 {
-    FMV_ASSERT(column < OSD_COLUMNS);
-    FMV_ASSERT(column * 2u + 1u < OSD_CELLS);
+    const u8 left = (u8)(column * 2u);
+    const u8 right = (u8)(left + 1u);
 
-    fmv_glyph_text(osd_tile, osd_cells[column * 2u], osd_cells[column * 2u + 1u]);
+    FMV_ASSERT(column < OSD_COLUMNS);
+    FMV_ASSERT(right < OSD_CELLS);
+    if (osd_drawn_cells[left] == osd_cells[left] && osd_drawn_cells[right] == osd_cells[right]) {
+        return;
+    }
+    osd_drawn_cells[left] = osd_cells[left];
+    osd_drawn_cells[right] = osd_cells[right];
+    fmv_glyph_text(osd_tile, osd_cells[left], osd_cells[right]);
     fmv_glyph_upload((u8)(OSD_TEXT_FIRST + column), osd_tile);
 }
 
@@ -234,9 +256,10 @@ static void osd_run(u8 step, const fmv_osd_view *view)
         osd_filled = osd_fill(&view->where);
     } else if (step < OSD_STEP_BLANK) {
         osd_upload_text((u8)(step - OSD_STEP_TEXT));
-    } else if (step == OSD_STEP_BLANK) {
+    } else if (step == OSD_STEP_BLANK && osd_drawn_fill == OSD_UNDRAWN) {
         osd_upload_blank();
-    } else {
+    } else if (step == OSD_STEP_PLACE && osd_drawn_fill != osd_filled) {
+        osd_drawn_fill = osd_filled;
         osd_place();
     }
 }
@@ -261,6 +284,7 @@ void fmv_osd_inks(void)
 void fmv_osd_open(void)
 {
     osd_visible = true;
+    osd_forget();
     osd_next = OSD_STEP_INKS;
 }
 
@@ -281,7 +305,14 @@ void fmv_osd_state(void)
 void fmv_osd_close(void)
 {
     osd_visible = false;
+    osd_forget();
     osd_next = OSD_STEP_BLANK;
+}
+
+bool fmv_osd_idle(void)
+{
+    FMV_ASSERT(osd_next <= OSD_STEP_DONE);
+    return osd_next == OSD_STEP_DONE;
 }
 
 void fmv_osd_work(const fmv_osd_view *view)

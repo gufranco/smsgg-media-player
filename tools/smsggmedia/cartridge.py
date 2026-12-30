@@ -6,14 +6,13 @@ import logging
 import subprocess
 import sys
 from collections.abc import Sequence
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Final
 
 import numpy as np
-import numpy.typing as npt
 from fmvcore import ffmpeg
 from fmvcore.arguments import AUTO
-from fmvcore.sound import decode as decode_sound
 from fmvcore.traits import traits_of
 
 from smsggmedia import (
@@ -22,15 +21,14 @@ from smsggmedia import (
     bundle,
     captions,
     dials,
+    film,
     flags,
-    frames,
     limits,
     output,
+    pacing,
     preview,
-    psgpan,
-    psgsound,
     rate,
-    schedule,
+    soundtrack,
     stepdown,
     stream,
     target,
@@ -83,111 +81,6 @@ def geometry_for(columns: int, rows: int, *, pixel_aspect: float = 1.0) -> bake.
     )
 
 
-def bake_film(
-    args: argparse.Namespace, *, geometry: bake.Geometry, settled: dials.Dials
-) -> bakereport.Baked:
-    sound = dials.has_sound(args)
-    decoded = captions.caption(
-        _decode(args, geometry=geometry, settled=settled),
-        args.cues,
-        start=args.start,
-        fps=settled.fps,
-    )
-    encoder = _picture_encoder(args, geometry=geometry, settled=settled)
-    timed = _scheduled(args, decoded, encoder=encoder, settled=settled)
-    fields = stream.defer_closes(timed.frames)
-    keys = frozenset(key_fields(fields, timed.keys))
-    writes, pans = _sound(args, fields, refresh_at=keys) if sound else ([], [])
-    return bakereport.Baked(
-        encoded=encoder.result(),
-        fields=stream.add_sound(fields, writes, pans),
-        decoded=len(decoded),
-        lags=timed.lags,
-        lead=timed.lead,
-        unshown_tail=timed.unshown_tail,
-        sources=[decoded[pick] for pick in timed.picks],
-        dither=args.dither,
-        sound_writes=sum(len(field) for field in writes),
-        pan_writes=sum(pan is not None for pan in pans),
-        bars=args.traits.bars,
-        keys=tuple(timed.keys) or (0,),
-    )
-
-
-def _scheduled(
-    args: argparse.Namespace,
-    decoded: list[npt.NDArray[np.uint8]],
-    *,
-    encoder: bake.Encoder,
-    settled: dials.Dials,
-) -> schedule.Schedule:
-    return schedule.by_clock(
-        decoded,
-        fps=settled.fps,
-        slot=rate.fields_for(settled.fps),
-        encoder=encoder,
-        pace=not args.no_pace,
-        keyframe_every=args.seek_every,
-    )
-
-
-def _picture_encoder(
-    args: argparse.Namespace, *, geometry: bake.Geometry, settled: dials.Dials
-) -> bake.Encoder:
-    return bake.Encoder(
-        geometry=geometry,
-        budget=dials.picture_budget(args),
-        cap=args.cap,
-        reuse_threshold=settled.reuse,
-        upload_ceiling=args.upload_ceiling,
-        dither=args.dither,
-        system=args.target,
-        menu=args.menu,
-    )
-
-
-def _sound(
-    args: argparse.Namespace, fields: list[list[bytes]], *, refresh_at: frozenset[int]
-) -> tuple[list[bytes], list[int | None]]:
-    count = sum(len(chunks) for chunks in fields)
-    channels = psgpan.STEREO if args.target.stereo else psgsound.MONO
-    samples = decode_sound(
-        args.source,
-        start=args.start,
-        duration=args.duration,
-        rate=psgsound.DECODE_RATE,
-        channels=channels,
-    )
-    mixed = samples if samples.ndim == 1 else samples.mean(axis=1)
-    writes = psgsound.synthesize(
-        mixed, rate=psgsound.DECODE_RATE, fields=count, refresh_at=refresh_at
-    )
-    if samples.ndim == 1:
-        return writes, []
-    return writes, psgpan.pans(
-        samples, rate=psgsound.DECODE_RATE, writes=writes, refresh_at=refresh_at
-    )
-
-
-def _decode(
-    args: argparse.Namespace, *, geometry: bake.Geometry, settled: dials.Dials
-) -> list[npt.NDArray[np.uint8]]:
-    return list(
-        frames.decode(
-            args.source,
-            width=geometry.width,
-            height=geometry.height,
-            fps=settled.fps,
-            start=args.start,
-            duration=args.duration,
-            scaler=args.scaler,
-            denoise=settled.denoise,
-            traits=args.traits,
-            pixel_aspect=geometry.pixel_aspect,
-        )
-    )
-
-
 def show_dial_reports() -> None:
     for stale in tuple(dials.LOG.handlers):
         dials.LOG.removeHandler(stale)
@@ -205,13 +98,12 @@ def window_seconds(*, start: float, duration: float | None, source_seconds: floa
     return remaining if duration is None else min(duration, remaining)
 
 
-def check_budget(*, budget: int, system: target.Target, sound: bool) -> None:
-    floor = limits.budget_floor(system, sound=sound)
+def check_budget(*, budget: int, system: target.Target) -> None:
+    floor = limits.budget_floor(system)
     if budget < floor:
-        share = "its closing run and its sound" if sound else "its closing run"
         msg = (
             f"--budget {budget} is below the {floor} bytes a {system.console} field "
-            f"needs for {share}"
+            "needs for its closing run"
         )
         raise ValueError(msg)
 
@@ -252,7 +144,8 @@ def bake_cartridge(parser: argparse.ArgumentParser, args: argparse.Namespace) ->
 
     wanted = _checked_window(parser, args, source_seconds=info.duration)
     _analyse_source(parser, args, wanted=wanted)
-    settled, baked, packed = bake_to_fit(args, geometry=geometry, wanted=wanted)
+    fitted = bake_to_fit(args, geometry=geometry, wanted=wanted)
+    settled, baked, packed = voiced(args, fitted)
     blob, banks = packed.blob, packed.banks
     report = bakereport.build_report(baked=baked, blob=blob, banks=banks, settled=settled)
     args.report.parent.mkdir(parents=True, exist_ok=True)
@@ -271,7 +164,7 @@ def _checked_window(
     parser: argparse.ArgumentParser, args: argparse.Namespace, *, source_seconds: float
 ) -> float:
     try:
-        check_budget(budget=args.budget, system=args.target, sound=dials.has_sound(args))
+        check_budget(budget=args.budget, system=args.target)
         return window_seconds(
             start=args.start, duration=args.duration, source_seconds=source_seconds
         )
@@ -284,33 +177,44 @@ Attempt = tuple[dials.Dials, bakereport.Baked, stream.Packed]
 
 def bake_to_fit(args: argparse.Namespace, *, geometry: bake.Geometry, wanted: float) -> Attempt:
     first = _coarsened_attempt(args, geometry=geometry, wanted=wanted)
-    if _fits_cartridge(args, first) or args.fps != AUTO:
+    if _fits_cartridge(args, first):
         return first
+    steps = stepdown.rungs(first[0].fps, sound=dials.has_sound(args))
     found = stepdown.search(
-        stepdown.rungs(first[0].fps, sound=not args.silent),
+        steps if args.fps == AUTO else steps[:1],
         lambda rung: _coarsened_attempt(_on_rung(args, rung), geometry=geometry, wanted=wanted),
         lambda attempt: _fits_cartridge(args, attempt),
     )
     if found is None:
         return first
-    rung, attempt = found
-    quiet = " without sound" if rung.silent and not args.silent else ""
-    banks = "bank" if args.max_banks == 1 else "banks"
-    print(f"stepped down to {rung.fps:g} fps{quiet} to fit {args.max_banks} {banks}")
+    attempt = with_full_sound(args, found[1], geometry=geometry, wanted=wanted)
+    print(stepdown.describe(found[0], pace=attempt[1].pace, banks=args.max_banks))
     return attempt
+
+
+def with_full_sound(
+    args: argparse.Namespace, attempt: Attempt, *, geometry: bake.Geometry, wanted: float
+) -> Attempt:
+    settled, baked, _ = attempt
+    if baked.pace != pacing.HALF:
+        return attempt
+    held = {key: str(value) for key, value in asdict(settled).items()}
+    louder = argparse.Namespace(**{**vars(args), **held, "pace": pacing.FULL})
+    tried = bake_attempt(louder, geometry=geometry, wanted=wanted)
+    return tried if _fits_cartridge(args, tried) else attempt
 
 
 def _coarsened_attempt(
     args: argparse.Namespace, *, geometry: bake.Geometry, wanted: float
 ) -> Attempt:
-    first = _attempt(args, geometry=geometry, wanted=wanted)
+    first = bake_attempt(args, geometry=geometry, wanted=wanted)
     if args.reuse != AUTO:
         return first
     return stepdown.coarsened(
         first,
         tried=first[0].reuse,
         candidates=tune.DEFAULT_REUSE_CANDIDATES,
-        attempt=lambda reuse: _attempt(
+        attempt=lambda reuse: bake_attempt(
             argparse.Namespace(**{**vars(args), "reuse": str(reuse)}),
             geometry=geometry,
             wanted=wanted,
@@ -319,11 +223,29 @@ def _coarsened_attempt(
     )
 
 
-def _attempt(args: argparse.Namespace, *, geometry: bake.Geometry, wanted: float) -> Attempt:
+def bake_attempt(args: argparse.Namespace, *, geometry: bake.Geometry, wanted: float) -> Attempt:
     settled = dials.settle_dials(args, geometry=geometry, wanted=wanted)
-    baked = bake_film(args, geometry=geometry, settled=settled)
+    baked = film.bake_film(args, geometry=geometry, settled=settled)
     _describe_bake(baked, fps=settled.fps)
     return settled, baked, stream.pack_frames(baked.fields, bank_size=limits.BANK_BYTES)
+
+
+def voiced(args: argparse.Namespace, attempt: Attempt) -> Attempt:
+    settled, baked, _ = attempt
+    if baked.pace is None:
+        return attempt
+    print(f"encoding {baked.samples} samples of sound")
+    fields = soundtrack.play(
+        args.source,
+        baked.woven,
+        pace=baked.pace,
+        start=args.start,
+        duration=args.duration,
+        lead=baked.lead,
+        restarts=frozenset(key_fields(baked.fields, baked.keys)),
+    )
+    filled = replace(baked, fields=fields)
+    return settled, filled, stream.pack_frames(fields, bank_size=limits.BANK_BYTES)
 
 
 def _fits_cartridge(args: argparse.Namespace, attempt: Attempt) -> bool:
@@ -331,7 +253,8 @@ def _fits_cartridge(args: argparse.Namespace, attempt: Attempt) -> bool:
 
 
 def _on_rung(args: argparse.Namespace, rung: stepdown.Rung) -> argparse.Namespace:
-    return argparse.Namespace(**{**vars(args), "fps": str(rung.fps), "silent": rung.silent})
+    changes = {"fps": str(rung.fps), "silent": rung.silent, "pace": rung.pace}
+    return argparse.Namespace(**{**vars(args), **changes})
 
 
 def _analyse_source(
@@ -435,7 +358,7 @@ def _write_bundle(
         columns=geometry.columns,
         rows=geometry.rows,
         keys=len(baked.keys),
-        sound=baked.sound_writes > 0,
+        sound=baked.samples > 0,
     )
     guide = bundle.write(
         target=args.bundle,

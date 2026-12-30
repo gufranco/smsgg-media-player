@@ -5,52 +5,26 @@
         .globl _movie_bank
         .globl _movie_kind
         .globl _movie_last_bank
-        .globl _movie_muted
+        .globl _movie_voice_port
         .globl _movie_defers
+        .globl _movie_rest
+        .globl _movie_settle
+        .globl _VDPBlank
 
         CHUNK_BAD = 0x80
+        SAMPLE_KIND = 0x09
+        VOICED_KIND = 0x0A
+        VOICED_SLOW_KIND = 0x0B
+        REST_KIND = 0x0C
+        REST_SLOW_KIND = 0x0D
+        SEGMENT_BYTES = 16
+        SLOW_SEGMENT_BYTES = 32
+        REST_POLLS = 10
+        REST_SLOW_POLLS = 22
+        SLOW_BIT = 2
         .include "target.inc"
 
-        .area _CODE
-
-_movie_replay::
-        ld  hl, (_movie_cursor)
-
-mvloop:
-        ld  a, (hl)
-        cp  a, #0x02
-        jr  z, mvvram
-        cp  a, #CLOSE_KIND
-        jr  z, mvclose
-        cp  a, #0xFF
-        jp  z, mvbank
-        cp  a, #0x06
-        jr  z, mvpsg
-        PAN_DISPATCH
-        cp  a, #0x02
-        jr  nc, mvbad
-
-        inc hl
-        ld  (_movie_cursor), hl
-        ld  (_movie_kind), a
-        ret
-
-mvdefer:
-        ld  (_movie_cursor), hl
-        ld  hl, (_movie_defers)
-        inc hl
-        ld  (_movie_defers), hl
-        xor a, a
-        ld  (_movie_kind), a
-        ret
-
-mvbad:
-        ld  (_movie_cursor), hl
-        ld  a, #CHUNK_BAD
-        ld  (_movie_kind), a
-        ret
-
-mvvram:
+        .macro VRAM_ADDRESS
         inc hl
         di
         ld  a, (hl)
@@ -61,11 +35,78 @@ mvvram:
         or  a, #0x40
         out (#0xBF), a
         ei
+        .endm
+
+        .macro VOICED_RUN block, paced, sound, bytes
+        VRAM_ADDRESS
+        ld  a, (hl)
+        inc hl
+block:
+        ld  b, #bytes + 1
+        ld  c, e
+sound:
+        outi
+        ld  c, d
+paced:
+        outi
+        nop
+        jp  nz, paced
+        dec a
+        jp  nz, block
+        jp  mvloop
+        .endm
+
+        .macro REST_PAD
+        ld  a, #0x00
+        .rept 8
+        nop
+        .endm
+        .endm
+
+        .area _CODE
+
+_movie_replay::
+        ld  hl, (_movie_cursor)
+        ld  a, (_movie_voice_port)
+        ld  e, a
+        ld  d, #0xBE
+
+mvloop:
+        ld  a, (hl)
+        cp  a, #0x02
+        jr  z, mvvram
+        cp  a, #SAMPLE_KIND
+        jr  z, mvsample
+        cp  a, #VOICED_KIND
+        jp  z, mvvoiced
+        cp  a, #VOICED_SLOW_KIND
+        jp  z, mvslow
+        cp  a, #CLOSE_KIND
+        jp  z, mvclose
+        cp  a, #0xFF
+        jp  z, mvbank
+        cp  a, #REST_KIND
+        jr  z, mvskip
+        cp  a, #REST_SLOW_KIND
+        jr  z, mvskip
+        cp  a, #0x02
+        jr  nc, mvbad
+
+        inc hl
+        ld  (_movie_cursor), hl
+        ld  (_movie_kind), a
+        ret
+
+mvbad:
+        ld  (_movie_cursor), hl
+        ld  a, #CHUNK_BAD
+        ld  (_movie_kind), a
+        ret
+
+mvvram:
+        VRAM_ADDRESS
         ld  b, (hl)
         inc hl
-        jr  mvpace
-
-mvpace:
         ld  c, #0xBE
 mvpaced:
         outi
@@ -73,28 +114,36 @@ mvpaced:
         jp  nz, mvpaced
         jp  mvloop
 
-mvpsg:
+mvsample:
         inc hl
-        ld  b, (hl)
-        inc hl
-        ld  a, (_movie_muted)
-        or  a, a
-        jr  nz, mvpsgskip
-        ld  c, #0x7F
-mvpsgpaced:
+        ld  c, e
+fmvsoundsingle:
         outi
-        nop
-        nop
-        jp  nz, mvpsgpaced
         jp  mvloop
 
-mvpsgskip:
-        ld  e, b
-        ld  d, #0x00
-        add hl, de
+mvskip:
+        inc hl
+        ld  c, (hl)
+        ld  b, #0x00
+        inc hl
+        inc hl
+        add hl, bc
         jp  mvloop
 
-        PAN_RUN
+mvvoiced:
+        VOICED_RUN mvblock, mvblockpaced, fmvsoundblock, SEGMENT_BYTES
+
+mvslow:
+        VOICED_RUN mvslowblock, mvslowpaced, fmvsoundslow, SLOW_SEGMENT_BYTES
+
+mvdefer:
+        ld  (_movie_cursor), hl
+        ld  hl, (_movie_defers)
+        inc hl
+        ld  (_movie_defers), hl
+        xor a, a
+        ld  (_movie_kind), a
+        ret
 
 mvclose:
         in  a, (#0x7E)
@@ -142,3 +191,73 @@ mvbank:
         ld  (0xFFFF), a
         ld  hl, #0x8000
         jp  mvloop
+
+_movie_rest::
+        ld  hl, (_movie_cursor)
+        ld  a, (hl)
+        ld  d, #REST_POLLS
+        cp  a, #REST_KIND
+        jr  z, mvrest
+        ld  d, #REST_SLOW_POLLS
+        cp  a, #REST_SLOW_KIND
+        jr  nz, mvidle
+
+mvrest:
+        inc hl
+        ld  c, (hl)
+        inc hl
+        push hl
+        ld  b, #0x00
+        add hl, bc
+        inc hl
+        ld  (_movie_cursor), hl
+        pop hl
+        ld  b, c
+mvline:
+        ld  a, (_VDPBlank)
+        or  a, a
+        jr  nz, mvblank
+        in  a, (#0x7E)
+        sub a, (hl)
+        jp  m, mvline
+        inc hl
+        srl a
+        bit #SLOW_BIT, d
+        jr  z, mvlate
+        srl a
+mvlate:
+        or  a, a
+        jr  z, mvspeak
+        ld  c, a
+        ld  a, b
+        sub a, c
+        jr  z, mvidle
+        jr  c, mvidle
+        ld  b, #0x00
+        add hl, bc
+        ld  b, a
+mvspeak:
+        ld  a, (_movie_voice_port)
+        ld  c, a
+fmvsoundrest:
+        outi
+        jr  z, mvidle
+        ld  e, d
+mvpoll:
+        ld  a, (_VDPBlank)
+        or  a, a
+        jr  nz, mvblank
+        dec e
+        jp  nz, mvpoll
+        REST_PAD
+        jp  fmvsoundrest
+
+mvidle:
+        ld  a, (_VDPBlank)
+        or  a, a
+        jr  z, mvidle
+mvblank:
+_movie_settle::
+        xor a, a
+        ld  (_VDPBlank), a
+        ret

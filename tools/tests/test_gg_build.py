@@ -88,29 +88,7 @@ class TestTheGameGearCartridge:
         assert bytes(vdp.cram[MENU_ADDRESS : MENU_ADDRESS + 8]) == MENU_WORDS
 
 
-class TestThePanRun:
-    def test_its_byte_reaches_the_stereo_port(self, built):
-        # Arrange
-        lines = [INSIDE]
-        data = bytes([stream.PAN, 0xEF, stream.END_FRAME])
-
-        # Act
-        ports, _, _ = replay(built, lines, data=data)
-
-        # Assert
-        assert ports.pans() == [0xEF]
-
-    def test_the_tones_after_it_still_reach_the_sound_port(self, built):
-        # Arrange
-        lines = [INSIDE]
-        data = bytes([stream.PAN, 0xFE, stream.PSG, 1, 0x9F, stream.END_FRAME])
-
-        # Act
-        ports, _, _ = replay(built, lines, data=data)
-
-        # Assert
-        assert [value for _, value in ports.sound()] == [0x9F]
-
+class TestTheHeadphones:
     def test_silencing_the_psg_centres_every_channel(self, built):
         # Arrange
         routine = "_fmv_psg_silence"

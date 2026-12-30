@@ -472,8 +472,29 @@ OTHER_PORTS = """
     00000002 C9               [10]   10 \tret
 """
 
+SOUND_COPY = """
+    00000038 0E 7F            [ 7]  103 \tld\tc, #0x7F
+    0000003A                        104 {label}:
+    0000003A ED A3            [16]  105 \touti
+    0000003C C9               [10]  106 \tret
+"""
+
 
 class TestWritesTheGateIgnores:
+    @pytest.mark.parametrize(
+        ("label", "counted"),
+        [("fmvsoundblock", [None, None, None]), ("fmvpicture", [None, "data", None])],
+    )
+    def test_a_block_output_at_a_sound_label_is_not_a_vdp_write(self, label, counted):
+        # Arrange
+        listing = SOUND_COPY.replace("#0x7F", "e").format(label=label)
+
+        # Act
+        parsed = vdptiming.parse(listing)
+
+        # Assert
+        assert [instruction.port for instruction in parsed.instructions] == counted
+
     def test_a_sound_chip_write_is_not_a_vdp_write(self):
         # Arrange
         listing = OTHER_PORTS

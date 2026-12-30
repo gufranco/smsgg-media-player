@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 from z80 import Cpu, Memory
 
-from smsggmedia import console, stream
+from smsggmedia import console, pacing, stream, weave
 
 WINDOW = 0x8000
 
@@ -27,7 +27,7 @@ PAN_PORT = 0x06
 
 SOUND_FLOOR = 32
 
-SOUND_WRITES = bytes([0x9F, 0xBF, 0xDF, 0x80, 0x04])
+NOWHERE = 0xC0
 
 INSIDE = 0xC8
 
@@ -41,7 +41,7 @@ PALETTE = bytes(range(32))
 
 BAD = 0x80
 
-RETIRED_KINDS = (0x03, 0x04)
+RETIRED_KINDS = (0x03, 0x04, 0x06, 0x08)
 
 FIRST_BANK = 2
 
@@ -125,7 +125,7 @@ def replay(
     image[WINDOW : WINDOW + len(chunk)] = chunk
     image[names["_movie_bank"]] = FIRST_BANK
     image[names["_movie_last_bank"]] = FIRST_BANK + banks - 1
-    image[names["_movie_muted"]] = int(muted)
+    image[names["_movie_voice_port"]] = NOWHERE if muted else SOUND_PORT
     image[RETURN] = HALT
     cursor = names["_movie_cursor"]
     image[cursor] = WINDOW & 0xFF
@@ -159,16 +159,22 @@ def cursor_of(memory: Memory, names: dict[str, int]) -> int:
 
 PSG_ATTENUATE_ALL = [0x9F, 0xBF, 0xDF, 0xFF]
 
+STEADY_TONES = [0x81, 0x00, 0xA1, 0x00, 0xC1, 0x00]
+
 
 class Speaker:
     def __init__(self) -> None:
         self.writes: list[tuple[int, int]] = []
+        self.stamps: list[int] = []
+        self.clock: Cpu | None = None
 
     def read(self, _address: int) -> int:
         return 0xFF
 
     def write(self, address: int, value: int) -> None:
         self.writes.append((address & 0xFF, value))
+        if self.clock is not None:
+            self.stamps.append(self.clock.cycles)
 
 
 def silence(built) -> Speaker:
@@ -183,6 +189,7 @@ def silence(built) -> Speaker:
     cpu.reset()
     cpu.registers.pc = names["_fmv_psg_silence"]
     cpu.registers.sp = STACK
+    speaker.clock = cpu
     for _ in range(STEP_LIMIT):
         if cpu.halted:
             break
@@ -233,5 +240,15 @@ def palette_writes(speaker: Speaker) -> list[tuple[int, int]]:
     return found
 
 
-def sounded_film() -> bytes:
-    return stream.psg_run(SOUND_WRITES) + film()
+def picture_field(size: int, *, close: int = stream.CLOSE, end: int = stream.END_FRAME) -> bytes:
+    register = console.TABLE_REGISTER[console.BACK_TABLE_BASE]
+    colours = bytes(index & 0x3F for index in range(stream.close_bytes(close)))
+    writes = [stream.Write(stream.VRAM, 0x1000, bytes(index % 251 for index in range(size)))]
+    runs = stream.encode_chunks(writes, budget=1 << 14)[0][:-1]
+    return bytes([close, register]) + colours + runs + bytes([end])
+
+
+def sounded(chunk: bytes, *, pace: pacing.Pace = pacing.FULL) -> bytes:
+    woven = weave.weave(chunk, pace=pace)
+    voices = bytes(0x90 | (index % 3) << 5 | index % 15 for index in range(len(woven.slots)))
+    return weave.filled([[woven]], voices)[0][0]

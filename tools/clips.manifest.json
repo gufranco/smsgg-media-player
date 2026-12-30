@@ -73,7 +73,7 @@
       "denoise": 8.0,
       "reuse": 0.002,
       "max_error": 0.0188,
-      "max_banks_per_second": 3.5,
+      "max_banks_per_second": 4.0,
       "gg_max_error": 0.0013,
       "gg_max_banks_per_second": 5.5
     },

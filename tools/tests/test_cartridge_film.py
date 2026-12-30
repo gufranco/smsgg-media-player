@@ -1,15 +1,27 @@
-import argparse
 import json
 import logging
 import subprocess
 import sys
 from pathlib import Path
 
+import numpy as np
 import pytest
 from fmvcore.testing import seeded
+from fmvcore.traits import traits_of
 from lavfi import bake_only_argv, lavfi_clip
 
-from smsggmedia import bakereport, cartridge, dials, flags, limits, psgsound, target, tune
+from smsggmedia import (
+    bakereport,
+    cartridge,
+    console,
+    dials,
+    flags,
+    limits,
+    pacing,
+    psgplay,
+    samples,
+    tune,
+)
 
 FAKE = seeded()
 FILM = FAKE.file_name(extension="mp4")
@@ -316,27 +328,28 @@ def sounded_clip(tmp_path_factory):
     return with_sound(tmp_path_factory.mktemp("sounded") / "source.mp4")
 
 
-def is_heard(field: bytes) -> bool:
-    volumes = [byte & psgsound.LOW_NIBBLE for byte in field if byte & 0x90 == 0x90]
-    return any(volume != psgsound.MUTE for volume in volumes)
+def loudness(folder: Path) -> list[float]:
+    heard = psgplay.render(psgplay.samples_of((folder / "assets" / "movie.bin").read_bytes()))
+    tenth = samples.RATE_HZ // 10
+    return [
+        float(np.abs(heard[at : at + tenth]).mean())
+        for at in range(0, len(heard) - tenth + 1, tenth)
+    ]
 
 
 class TestSound:
     def test_a_sound_track_that_starts_late_is_heard_late(self, tmp_path):
         # Arrange
         film = with_sound(tmp_path / "late.mkv", late=0.5)
-        window = argparse.Namespace(
-            source=film, start=0.0, duration=1.0, target=target.MASTER_SYSTEM
-        )
 
         # Act
-        writes, _ = cartridge._sound(window, [[b""] * 60], refresh_at=frozenset())
+        cartridge.main(bake_only_argv(film, tmp_path))
 
         # Assert
-        first = next(at for at, field in enumerate(writes) if is_heard(field))
-        assert first == pytest.approx(30, abs=3)
+        tenths = loudness(tmp_path)
+        assert max(tenths[:4]) < 0.1 * min(tenths[5:])
 
-    def test_a_film_with_a_soundtrack_bakes_psg_writes(self, sounded_clip, tmp_path):
+    def test_a_film_with_a_soundtrack_bakes_samples_at_the_full_rate(self, sounded_clip, tmp_path):
         # Arrange
         argv = bake_only_argv(sounded_clip, tmp_path)
 
@@ -345,7 +358,7 @@ class TestSound:
 
         # Assert
         report = json.loads((tmp_path / "report.json").read_text())
-        assert report["sound_writes"] > 0
+        assert report["sample_hz"] == pytest.approx(pacing.FULL.nominal_hz, rel=0.08)
 
     def test_a_silent_build_bakes_no_sound(self, sounded_clip, tmp_path):
         # Arrange
@@ -356,20 +369,9 @@ class TestSound:
 
         # Assert
         report = json.loads((tmp_path / "report.json").read_text())
-        assert report["sound_writes"] == 0
+        assert (report["samples"], report["sample_hz"]) == (0, 0)
 
-    def test_a_master_system_build_routes_no_channel(self, sounded_clip, tmp_path):
-        # Arrange
-        argv = bake_only_argv(sounded_clip, tmp_path)
-
-        # Act
-        cartridge.main(argv)
-
-        # Assert
-        report = json.loads((tmp_path / "report.json").read_text())
-        assert report["pan_writes"] == 0
-
-    def test_a_game_gear_build_centres_a_mono_soundtrack_once(self, sounded_clip, tmp_path):
+    def test_a_game_gear_build_carries_samples_too(self, sounded_clip, tmp_path):
         # Arrange
         argv = [*bake_only_argv(sounded_clip, tmp_path), "--target", "gg"]
 
@@ -378,7 +380,19 @@ class TestSound:
 
         # Assert
         report = json.loads((tmp_path / "report.json").read_text())
-        assert (report["sound_writes"] > 0, report["pan_writes"]) == (True, 1)
+        assert report["sample_hz"] == pytest.approx(pacing.FULL.nominal_hz, rel=0.08)
+
+    def test_every_field_of_the_film_carries_sound(self, sounded_clip, tmp_path):
+        # Arrange
+        argv = bake_only_argv(sounded_clip, tmp_path)
+
+        # Act
+        cartridge.main(argv)
+
+        # Assert
+        blob = (tmp_path / "assets" / "movie.bin").read_bytes()
+        gaps = np.diff([sample.at for sample in psgplay.samples_of(blob)])
+        assert gaps.max() <= 8 * console.CYCLES_PER_LINE
 
     def test_a_film_without_a_soundtrack_bakes_no_sound(self, clip, tmp_path):
         # Arrange
@@ -389,7 +403,48 @@ class TestSound:
 
         # Assert
         report = json.loads((tmp_path / "report.json").read_text())
-        assert report["sound_writes"] == 0
+        assert (report["samples"], report["sample_hz"]) == (0, 0)
+
+
+TOO_LONG_FOR_ONE_BANK = ["--duration", "1.4", "--fps", "12", "--reuse", "0.004", "--max-banks", "1"]
+
+
+class TestAFilmTooLongForItsSound:
+    def test_the_sound_rate_is_halved_and_the_picture_keeps_its_frames(
+        self, sounded_clip, tmp_path, capsys
+    ):
+        # Arrange
+        argv = [*bake_only_argv(sounded_clip, tmp_path), *TOO_LONG_FOR_ONE_BANK]
+
+        # Act
+        cartridge.main(argv)
+
+        # Assert
+        report = json.loads((tmp_path / "report.json").read_text())
+        assert (report["fps"], report["banks"]) == (12.0, 1)
+        assert report["sample_hz"] == pytest.approx(pacing.HALF.nominal_hz, rel=0.08)
+        assert "stepped down to 12 fps with 3925 Hz sound to fit 1 bank" in capsys.readouterr().out
+
+    @pytest.mark.parametrize(("banks", "kept"), [(1, pacing.HALF), (2, pacing.FULL)])
+    def test_the_full_rate_comes_back_when_the_kept_dials_leave_room(
+        self, sounded_clip, tmp_path, banks, kept
+    ):
+        # Arrange
+        length = ["--duration", "1.4", "--fps", "12", "--denoise", "0", "--reuse", "0.004"]
+        ceiling = ["--max-banks", str(banks)]
+        argv = [*bake_only_argv(sounded_clip, tmp_path), *length, *ceiling]
+        args = flags.build_parser().parse_args(argv)
+        args.traits = traits_of(args.source, start=0.0, duration=1.4)
+        args.cues = []
+        args.pace = pacing.HALF
+        geometry = cartridge.geometry_for(8, 6)
+        halved = cartridge.bake_attempt(args, geometry=geometry, wanted=1.4)
+
+        # Act
+        _, baked, _ = cartridge.with_full_sound(args, halved, geometry=geometry, wanted=1.4)
+
+        # Assert
+        assert baked.pace == kept
 
 
 SILENCE = "carries no audio track, so the cartridge will be silent"

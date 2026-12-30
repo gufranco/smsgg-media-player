@@ -38,7 +38,7 @@ static void hold_last_frame(void)
     u16 field;
 
     for (field = 0u; field < (u16)MOVIE_HOLD_FIELDS; field++) {
-        SMS_waitForVBlank();
+        fmv_movie_rest();
     }
 }
 
@@ -145,6 +145,7 @@ static void wait_for_resume(void)
     if (menu_on()) {
         fmv_osd_state();
     }
+    fmv_movie_settle();
 }
 
 static void wait_for_wake(void)
@@ -190,11 +191,20 @@ static void apply_overlay(u16 actions)
     }
 }
 
+static bool menu_at_rest(void)
+{
+    return !menu_on() || (transport.overlay_fields == 0u && !diag_shown && fmv_osd_idle());
+}
+
+static bool nothing_to_do(void)
+{
+    return transport.pressed == 0u && transport.pause == 0u && menu_at_rest();
+}
+
 static fmv_outcome handle_input(void)
 {
     u16 actions;
 
-    read_input();
     if (transport.pause != 0u) {
         wait_for_resume();
         read_input();
@@ -252,11 +262,15 @@ static fmv_outcome play_once(void)
     while (fmv_movie_frames() < MOVIE_FRAMES) {
         fmv_outcome outcome;
 
-        SMS_waitForVBlank();
+        fmv_movie_rest();
         fmv_movie_chunk();
         view.where.elapsed_fields++;
         if (fmv_movie_last_kind() == FMV_CHUNK_BAD) {
             return FMV_OUTCOME_FAULT;
+        }
+        read_input();
+        if (nothing_to_do()) {
+            continue;
         }
         outcome = handle_input();
         if (outcome != FMV_OUTCOME_PLAYING) {

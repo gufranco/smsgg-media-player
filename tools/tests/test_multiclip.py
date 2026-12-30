@@ -11,6 +11,7 @@ from smsggmedia import (
     clips,
     console,
     dials,
+    film,
     flags,
     limits,
     rate,
@@ -89,7 +90,7 @@ def baked(clip: clips.Clip, geometry: bake.Geometry, system: target.Target):
 
     args = flags.build_parser().parse_args(shipping_argv(clip, path, system=system))
     settled = dials.settle_dials(args, geometry=geometry, wanted=clip.duration)
-    baked = cartridge.bake_film(args, geometry=geometry, settled=settled)
+    baked = film.bake_film(args, geometry=geometry, settled=settled)
     assert baked.decoded, f"{clip.key} decoded to nothing"
     encoded, paced = baked.encoded, baked.fields
     blob, banks = stream.pack_banks(paced, bank_size=limits.BANK_BYTES)
@@ -274,10 +275,10 @@ FRAMES_CHECKED_FOR_MIXING = 8
 
 def becomes_visible(chunk: bytes) -> bool:
     pos = 0
-    while pos < len(chunk) and chunk[pos] in (stream.VRAM, *stream.CLOSE_KINDS):
+    while chunk[pos] not in stream.ENDS:
         if chunk[pos] in stream.CLOSE_KINDS:
             return True
-        pos += 4 + chunk[pos + 3]
+        pos += replay.run_bytes(chunk, pos)
     return False
 
 
@@ -361,7 +362,7 @@ def error_at(path: Path, clip: clips.Clip, geometry: bake.Geometry, dial: dials.
     ]
     args = flags.build_parser().parse_args(argv)
     settled = dials.settle_dials(args, geometry=geometry, wanted=clip.duration)
-    return cartridge.bake_film(args, geometry=geometry, settled=settled).encoded.error
+    return film.bake_film(args, geometry=geometry, settled=settled).encoded.error
 
 
 def search_against_record(

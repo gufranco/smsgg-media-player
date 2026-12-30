@@ -16,8 +16,9 @@ import numpy.typing as npt
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fmvcore import ffmpeg
+from fmvcore.capture import Played
 
-from smsggmedia import capture, cartridge, target
+from smsggmedia import capture, cartridge, schedule, target
 
 Frames = npt.NDArray[np.uint8]
 
@@ -60,11 +61,13 @@ def bake(
     return folder / "assets" / "movie.bin"
 
 
-def shown_frames(blob: bytes, window: Window) -> Frames:
-    played = capture.replay_fields(blob)
-    return capture.picture_frames(
-        played, top=window.top, height=window.height, width=window.width, left=window.left
-    )
+def slot_frames(played: Played, window: Window, *, fps: float) -> Frames:
+    last = len(played.fields) - 1
+    slots = np.arange(max(round(last * fps / schedule.FIELD_HZ), 1))
+    ends = np.rint((slots + 2) * schedule.FIELD_HZ / fps).astype(int) - 1
+    rows = slice(window.top, window.top + window.height)
+    columns = slice(window.left, window.left + window.width)
+    return played.fields[np.minimum(ends, last), rows, columns]
 
 
 def frame_rate(folder: Path) -> float:
@@ -114,8 +117,9 @@ def bake_all(
         folder = scratch / system
         window_args = {"start": args.start, "duration": args.duration, "system": system}
         stream = bake(args.source, folder=folder, flags=flags, **window_args)
-        frames[system] = shown_frames(stream.read_bytes(), window)
-        rates.add(frame_rate(folder))
+        fps = frame_rate(folder)
+        frames[system] = slot_frames(capture.replay_fields(stream.read_bytes()), window, fps=fps)
+        rates.add(fps)
     return same_length(frames), one_rate(rates)
 
 

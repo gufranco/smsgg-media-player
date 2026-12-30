@@ -49,6 +49,9 @@ done_step
 step "The player on a Z80, on both cartridges"
 SMSGGMEDIA_ROM_REQUIRED=1 "${run[@]}" python -m pytest \
   tools/tests/test_replay_on_z80.py \
+  tools/tests/test_samples_on_z80.py \
+  tools/tests/test_rest_on_z80.py \
+  tools/tests/test_sound_on_z80.py \
   tools/tests/test_player_on_z80.py \
   tools/tests/test_screen_on_z80.py \
   tools/tests/test_osd_on_z80.py \

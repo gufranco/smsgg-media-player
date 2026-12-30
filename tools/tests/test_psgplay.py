@@ -1,147 +1,160 @@
 from __future__ import annotations
 
-from dataclasses import replace
+import wave
 
 import numpy as np
 import pytest
 
-from smsggmedia import psgplay, stream
+from smsggmedia import pacing, psgplay, samples, stream, weave
 
-A440_LATCH = 0x8E
-A440_DATA = 0x0F
-A440_HZ = 3_579_545 / (32 * 0x0FE)
-FULL_VOLUME_CHANNEL_0 = 0x90
-STEP_DOWN_CHANNEL_0 = 0x91
-WHITE_NOISE_FAST = 0xE4
-FULL_VOLUME_NOISE = 0xF0
-CONSTANT_LATCH = 0x81
-CONSTANT_DATA = 0x00
-RIGHT_ONLY = 0x0F
-SECOND = 60
+FIELD_CYCLES = 59_736
+LINE_CYCLES = 228
+CPU_HZ = 3_579_545
+END = bytes([stream.END_FRAME])
 TWO_DB = 10 ** (-2 / 20)
 
 
-def tone_fields(volume: int = FULL_VOLUME_CHANNEL_0, count: int = SECOND) -> list[psgplay.Field]:
-    first = psgplay.Field(writes=bytes([A440_LATCH, A440_DATA, volume]), pan=None)
-    return [first, *[psgplay.Field(writes=b"", pan=None)] * (count - 1)]
+def picture(size: int) -> bytes:
+    runs = stream.split_runs([stream.Write(stream.VRAM, 0x1000, bytes(size))])
+    return stream.encode_chunks(runs, budget=1 << 14)[0]
 
 
-class TestTheChipRegisters:
-    def test_a_latch_and_a_data_byte_set_a_ten_bit_period(self):
+def played(values: list[int], *, every: int = 456) -> list[psgplay.Sample]:
+    return [psgplay.Sample(at=index * every, value=value) for index, value in enumerate(values)]
+
+
+class TestWhenSamplesPlay:
+    @pytest.mark.parametrize("pace", pacing.PACES)
+    @pytest.mark.parametrize("size", [0, 5, 100, 900, 1700])
+    def test_the_stream_is_read_back_at_the_times_the_baker_chose(self, pace, size):
         # Arrange
-        chip = psgplay.Chip()
+        woven = weave.weave(picture(size), pace=pace)
 
         # Act
-        written = chip.write_all(bytes([A440_LATCH, A440_DATA]))
+        heard = psgplay.chunk_samples(woven.data)
 
         # Assert
-        assert written.periods[0] == 0x0FE
+        assert [sample.at for sample in heard] == [slot.at for slot in woven.slots]
 
-    def test_a_noise_write_resets_the_shift_register(self):
+    @pytest.mark.parametrize("kind", stream.CLOSE_KINDS)
+    def test_a_palette_ahead_of_the_picture_delays_what_follows(self, kind):
         # Arrange
-        chip = replace(psgplay.Chip(), lfsr=0x1234)
+        close = bytes([kind, 0xFD]) + bytes(stream.close_bytes(kind))
+        woven = weave.weave(close + picture(200), pace=pacing.FULL)
 
         # Act
-        written = chip.write_all(bytes([WHITE_NOISE_FAST]))
+        heard = psgplay.chunk_samples(woven.data)
 
         # Assert
-        assert written.lfsr == psgplay.LFSR_RESET
+        assert [sample.at for sample in heard] == [slot.at for slot in woven.slots]
 
-    def test_every_channel_starts_silent(self):
+    def test_a_field_ends_with_no_rest_when_the_film_is_silent(self):
         # Arrange
-        chip = psgplay.Chip()
+        chunk = picture(100)
 
         # Act
-        volumes = chip.volumes
+        heard = psgplay.chunk_samples(chunk)
 
         # Assert
-        assert volumes == (psgplay.SILENT,) * psgplay.CHANNELS
+        assert heard == []
+
+    def test_a_block_that_is_no_rest_after_the_end_is_refused(self):
+        # Arrange
+        chunk = END + bytes([0x06, 1, 0x9F])
+
+        # Act
+        with pytest.raises(ValueError) as refused:
+            psgplay.chunk_samples(chunk)
+
+        # Assert
+        assert str(refused.value) == "run kind 0x06 at offset 0 is not one the player knows"
+
+    def test_each_field_starts_one_field_after_the_last(self):
+        # Arrange
+        chunk = bytes([pacing.SAMPLE, 0x95]) + END
+
+        # Act
+        heard = psgplay.samples_of(chunk * 3)
+
+        # Assert
+        first = heard[0].at
+        assert [sample.at - first for sample in heard] == [0, FIELD_CYCLES, 2 * FIELD_CYCLES]
 
 
 class TestRendering:
-    def test_register_0xfe_plays_a_440_hz_tone(self):
+    def test_no_samples_render_to_nothing(self):
         # Arrange
-        fields = tone_fields()
+        heard: list[psgplay.Sample] = []
 
         # Act
-        sound = psgplay.render(fields)
+        sound = psgplay.render(heard)
 
         # Assert
-        spectrum = np.abs(np.fft.rfft(sound[:, 0]))
-        peak = np.fft.rfftfreq(len(sound), 1 / psgplay.SAMPLE_RATE)[int(spectrum.argmax())]
-        assert peak == pytest.approx(A440_HZ, abs=2.0)
+        assert len(sound) == 0
 
-    def test_a_chip_nobody_writes_stays_silent(self):
+    def test_a_square_wave_on_one_voice_keeps_its_height(self):
         # Arrange
-        fields = [psgplay.Field(writes=b"", pan=None)] * SECOND
+        heard = played([0x90, 0x9F] * 2000)
 
         # Act
-        sound = psgplay.render(fields)
+        sound = psgplay.render(heard)
 
         # Assert
-        assert not sound.any()
+        middle = sound[len(sound) // 4 : -len(sound) // 4]
+        assert np.ptp(middle) == pytest.approx(1 / 3, rel=0.01)
 
     def test_one_attenuation_step_is_two_decibels(self):
         # Arrange
-        loud, quiet = tone_fields(), tone_fields(STEP_DOWN_CHANNEL_0)
+        loud, quiet = played([0x90, 0x9F] * 2000), played([0x91, 0x9F] * 2000)
 
         # Act
-        ratio = np.abs(psgplay.render(quiet)).max() / np.abs(psgplay.render(loud)).max()
+        heights = [np.ptp(psgplay.render(heard)[5000:-5000]) for heard in (loud, quiet)]
 
         # Assert
-        assert ratio == pytest.approx(TWO_DB, rel=1e-3)
+        assert heights[1] / heights[0] == pytest.approx(TWO_DB, rel=0.01)
 
-    def test_white_noise_sounds(self):
+    def test_the_three_voices_add_up(self):
         # Arrange
-        fields = [psgplay.Field(writes=bytes([WHITE_NOISE_FAST, FULL_VOLUME_NOISE]), pan=None)]
+        together = played([0x90, 0xB0, 0xD0, 0x9F, 0xBF, 0xDF] * 1000, every=1520)
 
         # Act
-        sound = psgplay.render(fields * SECOND)
+        sound = psgplay.render(together)
 
         # Assert
-        assert len(np.unique(sound[:, 0])) == 2
+        assert np.ptp(sound[5000:-5000]) == pytest.approx(1.0, rel=0.02)
 
-    def test_a_period_of_one_holds_the_output_high(self):
+    def test_a_level_that_never_changes_fades_to_silence(self):
         # Arrange
-        writes = bytes([CONSTANT_LATCH, CONSTANT_DATA, FULL_VOLUME_CHANNEL_0])
-        fields = [psgplay.Field(writes=writes, pan=None)]
+        heard = played([0x90] * 4000)
 
         # Act
-        sound = psgplay.render(fields)
+        sound = psgplay.render(heard)
 
         # Assert
-        assert len(np.unique(sound[:, 0])) == 1
-        assert sound[0, 0] > 0
+        assert np.abs(sound[: len(sound) // 2]).max() < 1e-9
 
-    def test_a_game_gear_pan_to_the_right_leaves_the_left_silent(self):
+    def test_a_field_of_samples_lasts_as_long_as_the_console_takes(self):
         # Arrange
-        first = psgplay.Field(
-            writes=bytes([A440_LATCH, A440_DATA, FULL_VOLUME_CHANNEL_0]), pan=RIGHT_ONLY
-        )
+        heard = played([0x90] * 131)
 
         # Act
-        sound = psgplay.render([first, *[psgplay.Field(writes=b"", pan=None)] * 9], stereo=True)
+        sound = psgplay.render(heard)
 
         # Assert
-        assert not sound[:, 0].any()
-        assert sound[:, 1].any()
+        assert len(sound) / samples.RATE_HZ == pytest.approx(131 * 456 / CPU_HZ, abs=2e-4)
 
 
-class TestTheBakedStream:
-    def test_each_field_keeps_its_own_writes(self):
+class TestTheWavFile:
+    def test_it_is_mono_at_the_model_rate_with_room_above(self, tmp_path):
         # Arrange
-        blob = stream.psg_run(bytes([0x9F])) + bytes([stream.END_FRAME])
-        blob += (
-            stream.pan_run(RIGHT_ONLY)
-            + stream.psg_run(bytes([0xBF, 0xDF]))
-            + bytes([stream.END_FRAME])
-        )
+        path = tmp_path / "sound.wav"
 
         # Act
-        fields = psgplay.fields_of(blob)
+        psgplay.write_wav(path, np.array([0.0, 1.0, -1.0, 2.0]))
 
         # Assert
-        assert fields == [
-            psgplay.Field(writes=bytes([0x9F]), pan=None),
-            psgplay.Field(writes=bytes([0xBF, 0xDF]), pan=RIGHT_ONLY),
-        ]
+        with wave.open(str(path)) as written:
+            form = (written.getnchannels(), written.getsampwidth(), written.getframerate())
+            frames = np.frombuffer(written.readframes(4), dtype="<i2")
+        assert form == (1, 2, 48_000)
+        assert frames.tolist() == [0, 26213, -26213, 32767]

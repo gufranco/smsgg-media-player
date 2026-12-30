@@ -8,6 +8,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from fmvcore.capture import Played
 from lavfi import lavfi_clip
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -96,6 +97,22 @@ class TestTheDemos:
         # Assert
         assert counts[0] == counts[1]
         assert counts[0] > 0
+
+
+class TestAFramePerSlot:
+    def test_a_picture_is_shown_again_in_a_slot_that_brought_no_new_one(self, demos):
+        # Arrange
+        completes = [5, 10, 20]
+        pictures = np.searchsorted(completes, np.arange(21), side="right").astype(np.uint8)
+        fields = np.broadcast_to(pictures[:, None, None, None], (21, 4, 4, 3))
+        window = demos.Window(top=1, left=1, height=2, width=2)
+
+        # Act
+        shown = demos.slot_frames(Played(fields=fields, completes=completes), window, fps=12.0)
+
+        # Assert
+        assert shown.shape == (4, 2, 2, 3)
+        assert shown[:, 0, 0, 0].tolist() == [1, 2, 2, 3]
 
 
 class TestCuttingToOneLength:

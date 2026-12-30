@@ -11,6 +11,7 @@ from smsggmedia import (
     fidelity,
     lattice,
     limits,
+    pacing,
     palettes,
     pattern,
     placement,
@@ -106,6 +107,7 @@ class Encoder:
     palette_margin: float = PALETTE_KEEP_MARGIN
     system: target.Target = target.DEFAULT
     menu: bool = False
+    pace: pacing.Pace | None = None
     cram: npt.NDArray[np.uint16] | None = field(default=None, init=False)
     cache: workingset.WorkingSet = field(init=False)
     committed: npt.NDArray[np.int64] = field(init=False)
@@ -151,7 +153,7 @@ class Encoder:
         self.back, self.committed, self.front = self.committed, shown, back_base
         self.unknown_tables = max(0, self.unknown_tables - 1)
         reserve = limits.close_reserve(self.system)
-        chunks = stream.encode_chunks(writes, budget=self.budget, reserve=reserve)
+        chunks = stream.encode_chunks(writes, budget=self.budget, reserve=reserve, pace=self.pace)
         self._record(chunks, stats)
         return chunks
 
@@ -289,6 +291,7 @@ class EncoderOptions(TypedDict, total=False):
     dither: float
     system: target.Target
     menu: bool
+    pace: pacing.Pace | None
 
 
 def encode_frames(

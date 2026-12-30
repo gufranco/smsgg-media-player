@@ -97,7 +97,7 @@ class TestTheBudgetFloor:
 
         # Act
         with pytest.raises(ValueError) as refused:
-            cartridge.check_budget(budget=budget, system=target.GAME_GEAR, sound=False)
+            cartridge.check_budget(budget=budget, system=target.GAME_GEAR)
 
         # Assert
         assert str(refused.value) == (
@@ -109,30 +109,20 @@ class TestTheBudgetFloor:
         budget = 132
 
         # Act
-        cartridge.check_budget(budget=budget, system=target.GAME_GEAR, sound=False)
+        cartridge.check_budget(budget=budget, system=target.GAME_GEAR)
 
         # Assert
-        assert limits.budget_floor(target.GAME_GEAR, sound=False) == budget
+        assert limits.budget_floor(target.GAME_GEAR) == budget
 
     def test_the_same_budget_is_enough_for_a_master_system(self):
         # Arrange
         budget = 68
 
         # Act
-        cartridge.check_budget(budget=budget, system=target.MASTER_SYSTEM, sound=False)
+        cartridge.check_budget(budget=budget, system=target.MASTER_SYSTEM)
 
         # Assert
-        assert limits.budget_floor(target.MASTER_SYSTEM, sound=False) == budget
-
-    def test_sound_raises_the_floor_by_its_share(self):
-        # Arrange
-        silent = limits.budget_floor(target.GAME_GEAR, sound=False)
-
-        # Act
-        sounded = limits.budget_floor(target.GAME_GEAR, sound=True)
-
-        # Assert
-        assert sounded - silent == limits.sound_reserve(target.GAME_GEAR)
+        assert limits.budget_floor(target.MASTER_SYSTEM) == budget
 
 
 class TestTheScalerFlag:

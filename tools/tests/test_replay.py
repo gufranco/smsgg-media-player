@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from smsggmedia import console, pattern, replay, stream
+from smsggmedia import console, pacing, pattern, replay, stream
 
 
 def vram_write(addr, data):
@@ -39,20 +39,6 @@ class TestMachine:
 
         # Assert
         assert m.vram[0x100:0x103].tolist() == [1, 2, 3]
-
-    def test_an_empty_sound_run_is_refused_by_name(self):
-        # Arrange
-        machine = replay.Machine()
-        chunk = bytes([stream.PSG, 0, stream.END_FRAME])
-
-        # Act
-        with pytest.raises(ValueError) as refused:
-            machine.apply(chunk)
-
-        # Assert
-        assert str(refused.value) == (
-            "an empty sound run at byte 0, which the player would read as 256 writes"
-        )
 
     def test_an_unknown_kind_is_refused_by_name(self):
         # Arrange
@@ -241,27 +227,81 @@ def machine_showing(entry: int) -> replay.Machine:
     return m
 
 
-class TestThePanRun:
-    def test_the_machine_records_each_pan_it_reads(self):
+SEGMENT = bytes(range(16))
+
+
+def voiced_run(address: int, values: bytes, *, pace: pacing.Pace = pacing.FULL) -> bytes:
+    data = SEGMENT * (pace.segment // len(SEGMENT))
+    blocks = b"".join(bytes([value]) + data for value in values)
+    return bytes([pace.voiced, address & 0xFF, address >> 8, len(values)]) + blocks
+
+
+class TestSoundInTheStream:
+    @pytest.mark.parametrize("kind", [0x06, 0x08])
+    def test_the_tone_runs_of_an_older_film_are_refused(self, kind):
         # Arrange
         machine = replay.Machine()
-        chunk = bytes([stream.PAN, 0xFE, stream.PAN, 0xEF, stream.END_CHUNK])
+
+        # Act
+        with pytest.raises(ValueError) as refused:
+            machine.apply(bytes([kind, 1, 0x9F, stream.END_FRAME]))
+
+        # Assert
+        assert str(refused.value) == (
+            f"run kind {kind:#04x} at offset 0 is not one the player knows"
+        )
+
+    def test_a_single_sample_is_recorded(self):
+        # Arrange
+        machine = replay.Machine()
+
+        # Act
+        machine.apply(bytes([pacing.SAMPLE, 0x95, stream.END_FRAME]))
+
+        # Assert
+        assert bytes(machine.voices) == b"\x95"
+
+    @pytest.mark.parametrize("pace", pacing.PACES)
+    def test_a_voiced_run_gives_its_picture_and_its_samples(self, pace):
+        # Arrange
+        machine = replay.Machine()
+        chunk = voiced_run(0x100, b"\x91\xb2", pace=pace) + bytes([stream.END_FRAME])
 
         # Act
         machine.apply(chunk)
 
         # Assert
-        assert machine.pans == [0xFE, 0xEF]
+        size = 2 * pace.segment
+        assert bytes(machine.voices) == b"\x91\xb2"
+        assert machine.vram[0x100 : 0x100 + size].tobytes() == SEGMENT * (size // len(SEGMENT))
 
-    def test_a_pan_run_is_two_bytes_long_in_a_packed_stream(self):
+    @pytest.mark.parametrize("end", stream.ENDS)
+    def test_the_samples_of_the_rest_come_last(self, end):
         # Arrange
-        blob = bytes([stream.PAN, 0x01, stream.END_FRAME])
+        machine = replay.Machine()
+        chunk = bytes([pacing.SAMPLE, 0x95, end, pacing.REST, 2, 0xC4, 0x91, 0xB2])
 
         # Act
-        chunks = replay.frames_of(blob)
+        done = machine.apply(chunk)
 
         # Assert
-        assert chunks == [bytes([stream.PAN, 0x01, stream.END_FRAME])]
+        assert (done, bytes(machine.voices)) == (end == stream.END_FRAME, b"\x95\x91\xb2")
+
+    @pytest.mark.parametrize("pace", pacing.PACES)
+    def test_the_chunk_splitter_steps_over_sound_whole(self, pace):
+        # Arrange
+        first = (
+            voiced_run(0x100, b"\x00\x01", pace=pace)
+            + bytes([pacing.SAMPLE, 0x01, stream.END_CHUNK])
+            + bytes([pace.rest, 2, 0xC4, 0x00, 0xFF])
+        )
+        second = bytes([stream.END_FRAME, pace.rest, 1, 0xC4, 0x01])
+
+        # Act
+        chunks = replay.frames_of(first + second)
+
+        # Assert
+        assert chunks == [first, second]
 
 
 class TestRenderFlips:

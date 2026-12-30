@@ -43,7 +43,7 @@ static void play_film(void)
     fmv_screen_rest();
     fmv_movie_start((u8)MOVIE_FIRST_BANK, (u8)MOVIE_BANKS);
     while (fmv_movie_frames() < MOVIE_FRAMES) {{
-        SMS_waitForVBlank();
+        fmv_movie_rest();
         fmv_movie_chunk();
         if (fmv_movie_last_kind() == FMV_CHUNK_BAD) {{
             break;
@@ -52,13 +52,13 @@ static void play_film(void)
 }}
 ```
 
-Call `fmv_movie_chunk` once a field, right after the vertical blank begins. `fmv_movie_seek` with an entry of `MOVIE_KEY_TABLE`, after `fmv_screen_rest`, resumes at a seek point. `fmv_screen_rest` silences the PSG and clears the screen; `fmv_screen_reset` clears the screen alone.
+Call `fmv_movie_rest` and then `fmv_movie_chunk` once a field, with little else between them. `fmv_movie_rest` plays the sound left in the field and returns when the vertical blank begins, so it takes the place of `SMS_waitForVBlank`; work done between the two calls skips samples and never slows the picture. After a pause of your own, call `fmv_movie_settle` before the loop goes on. `fmv_movie_seek` with an entry of `MOVIE_KEY_TABLE`, after `fmv_screen_rest`, resumes at a seek point. `fmv_screen_rest` silences the PSG and clears the screen; `fmv_screen_reset` clears the screen alone.
 
 ## What the film takes over
 
 - All of VRAM: patterns from `0x0000` to `0x2FFF`, name tables at `0x3000` and `0x3800`, the sprite table at `0x3F00`. Reload your own graphics when the film ends.
 - The mapper's slot 2 window at `0x8000` while it plays, and banks `FMV_FIRST_BANK` onwards.
-- The PSG, when the film has sound. Call `fmv_screen_rest` when the film ends, or `fmv_psg_silence` to keep the screen, so the last note does not sound on.
+- The PSG's three tone channels, held steady and used as one speaker level. `fmv_screen_rest` sets them up, and a tone your game wrote stays off until you write its period again. Call `fmv_screen_rest` when the film ends, or `fmv_psg_silence` to keep the screen, so the last level does not stay on the speaker.
 - Every cycle of each field: run no other VDP writes and no line interrupts while it plays.
 
 Nothing in this folder has run on hardware unless the player's own repository says so.

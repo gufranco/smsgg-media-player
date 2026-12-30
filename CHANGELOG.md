@@ -11,6 +11,7 @@ README under "Quality". This file carries the ones that cost time.
 
 ## Contents
 
+- [The film's own sound](#the-films-own-sound)
 - [A refused tile came back by its old name](#a-refused-tile-came-back-by-its-old-name)
 - [A late sound track stays late](#a-late-sound-track-stays-late)
 - [Tiles drawn by how they look](#tiles-drawn-by-how-they-look)
@@ -38,6 +39,50 @@ README under "Quality". This file carries the ones that cost time.
 - [Four parameters checked against the conditions that changed](#four-parameters-checked-against-the-conditions-that-changed)
 - [The film was promising a frame rate it could not hold](#the-film-was-promising-a-frame-rate-it-could-not-hold)
 - [An unrolled loop that every check approved](#an-unrolled-loop-that-every-check-approved)
+
+## The film's own sound
+
+Tone synthesis is gone. The PSG now plays the film's soundtrack as samples,
+one volume write about every two raster lines, 7.8 kHz, on both consoles.
+
+**Three channels, not one.** Each channel has 16 volumes 2 dB apart, too
+coarse for a wave on its own. Moving three in turn and searching for the best
+sequence measured about 7 dB cleaner in a model of the console, and the owner,
+listening to that model's output, chose it for both.
+
+**The samples ride inside the picture.** A line interrupt for each sample
+would cost more than the sample and could split a VDP address. The replay
+instead writes one between blocks of 16 bytes, 45 T-states each, and after the
+picture it waits for a raster line and keeps the same beat until the vertical
+blank. The baker counts the T-states and aims every sample at the moment it
+plays.
+
+**What went wrong on the way.** The first four fields of a film lost about a
+hundred samples each, because a vertical blank noted while the screen was
+being set up let the first field start in the middle of a frame; the player
+now clears it. Samples waiting on lines 217 to 224 started on the wrong one,
+because the V counter counts lines 213 to 218 twice; the baker steps around
+them. The baker's guess of the time between picture and rest was too long and
+cost 1.5 dB.
+
+**The menu drew too much.** With `--menu` the player did the menu's work in
+every field, shown or not, and redrew the whole text row each second. Both
+took time from the samples. A hidden menu now does nothing, and a tick
+uploads only the tiles whose text changed: about 7% of the sound is lost
+while the menu is up, and none while it is hidden.
+
+**The price.** A sample is a byte, so sound takes about 7.7 KB of ROM a
+second, and a field with sound carries about 9% less picture. A film that
+overruns halves the sample rate first. The Game Gear lost its left and right
+routing: three channels carry one wave, and splitting them would split it.
+
+**For a game that plays a film.** Bake the film again, because this player
+refuses a stream made for the old one. In the loop, call `fmv_movie_rest`
+where `SMS_waitForVBlank` was; it plays the sound until the vertical blank.
+
+Tried and dropped: one channel, which is noisier; a line interrupt; a sample
+buffer in RAM, slower than reading ROM in place; and an unrolled loop, which
+the VDP does not survive in the active display.
 
 ## A refused tile came back by its old name
 

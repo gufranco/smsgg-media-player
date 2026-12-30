@@ -6,21 +6,28 @@ from dataclasses import dataclass
 
 from fmvcore import ladder
 
-from smsggmedia import rate
+from smsggmedia import pacing, rate
 
 
 @dataclass(frozen=True, slots=True)
 class Rung:
     fps: float
     silent: bool
+    pace: pacing.Pace = pacing.FULL
 
 
 def rungs(settled_fps: float, *, sound: bool) -> list[Rung]:
     slower = [fps for fps in rate.DEFAULT_RATE_CANDIDATES if fps < settled_fps]
-    if not slower:
-        return [Rung(fps=settled_fps, silent=True)] if sound else []
-    voiced = [Rung(fps=fps, silent=not sound) for fps in slower]
-    return [*voiced, Rung(fps=slower[-1], silent=True)] if sound else voiced
+    if not sound:
+        return [Rung(fps=fps, silent=True) for fps in slower]
+    voiced = [Rung(fps=fps, silent=False, pace=pacing.HALF) for fps in (settled_fps, *slower)]
+    return [*voiced, Rung(fps=voiced[-1].fps, silent=True)]
+
+
+def describe(rung: Rung, *, pace: pacing.Pace | None, banks: int) -> str:
+    sounds = {None: " without sound", pacing.HALF: f" with {pacing.HALF.nominal_hz:.0f} Hz sound"}
+    room = f"{banks} bank" if banks == 1 else f"{banks} banks"
+    return f"stepped down to {rung.fps:g} fps{sounds.get(pace, '')} to fit {room}"
 
 
 def search[Result](

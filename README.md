@@ -30,7 +30,7 @@ English | [日本語](README.ja.md) | [简体中文](README.zh-Hans.md) | [繁�
 
 <img src="readme/demo-gg.gif" alt="Six seconds of the Sintel trailer playing from the built Game Gear cartridge, drawn from the cartridge's stream" width="400">
 
-<sub>The same six seconds from the Game Gear cartridge, <code>--target gg</code>, at the panel's 160x144 and the same scale, with palettes from 4096 colours. Both demos come from <code>tools/scripts/make_demos.py</code>: the same window baked with the same settings, one GIF frame per film frame, 71 frames at 12 fps in each, so frame <i>n</i> shows the same moment on both. Each is drawn by the replay oracle from its cartridge's stream, and a headless mednafen capture of the cartridge matches it pixel for pixel: the menu is off by default, so the player draws nothing over the film.</sub>
+<sub>The same six seconds from the Game Gear cartridge, <code>--target gg</code>, at the panel's 160x144 and the same scale, with palettes from 4096 colours. Both demos come from <code>tools/scripts/make_demos.py</code>: the same window baked with the same settings, one GIF frame per slot of the film, 71 at 12 fps in each, so frame <i>n</i> shows the same moment on both. The sound takes its share of every field, so the Game Gear holds a picture for a second slot twice in the six seconds. Each is drawn by the replay oracle from its cartridge's stream, and a headless mednafen capture of the cartridge matches it pixel for pixel: the menu is off by default, so the player draws nothing over the film.</sub>
 
 </div>
 
@@ -75,11 +75,11 @@ and the controls.
 | Encoder and working-set policy | Working, with a replay oracle that agrees with it to five decimals |
 | Picture | 256x192, the whole raster. A source of another shape is cropped to fill it |
 | Z80 replay loop | Working. Pattern and name runs at 30 cycles a byte against Sega's documented floor of 29; the palette and name table flip at 16 inside a V counter guard in the vertical blank. Held by a build gate and by running the built replay on a Z80 |
-| Sound | Tone synthesis on the PSG, written once a field before the picture. `--silent` leaves it out. Played on a Master System and a Game Gear |
+| Sound | The film's own sound as 7.8 kHz samples through the volumes of the PSG's three tone channels. `--silent` leaves it out. Not yet run on a console |
 | Subtitles | A SubRip `.srt` named with `--subtitles`, or one beside the source under the same name, is burned into the bottom of the picture in the family's 8x8 font, white on a black edge, at most two lines of 32 columns |
-| Controls | Plays on a loop. With `--menu`, off by default because it keeps 4 of the film's 32 colours, a menu drawn like the Neo Geo player's, a dark panel with a seek bar and knob, the play or pause glyph, MUTE when sound is off and the elapsed and total time, shows for about three seconds at the start and after any press of Up, Down, Left, Right or button 1, then gets out of the picture's way; while paused it stays up. Button 1 restarts. Button 2 stops on a black screen, and button 1, button 2 or Pause then plays from the beginning. Pause, or Start on a Game Gear, pauses and resumes. With `--menu`, Down shows and hides the diagnostics at any time, and button 1 does too while paused: frame over total frames, the cartridge bank, and how many fields were deferred because the vertical blank was missed. Up turns sound off and on; sound returns within a second. Left and Right jump to the seek points the baker places every 10 seconds, `--seek-every` to change; a jump shows about a quarter of a second of black while the point's picture loads. A corrupt stream stops on a red one |
+| Controls | Plays on a loop. With `--menu`, off by default because it keeps 4 of the film's 32 colours, a menu drawn like the Neo Geo player's, a dark panel with a seek bar and knob, the play or pause glyph, MUTE when sound is off and the elapsed and total time, shows for about three seconds at the start and after any press of Up, Down, Left, Right or button 1, then gets out of the picture's way; while paused it stays up. Button 1 restarts. Button 2 stops on a black screen, and button 1, button 2 or Pause then plays from the beginning. Pause, or Start on a Game Gear, pauses and resumes. With `--menu`, Down shows and hides the diagnostics at any time, and button 1 does too while paused: frame over total frames, the cartridge bank, and how many fields were deferred because the vertical blank was missed. Up turns sound off and on at once. Left and Right jump to the seek points the baker places every 10 seconds, `--seek-every` to change; a jump shows about a quarter of a second of black while the point's picture loads. A corrupt stream stops on a red one |
 | Field rate | Paced for NTSC, 59.92 fields a second, which the Game Gear also runs at. The player draws one chunk a field, so a 50 Hz PAL console plays the same stream at about five sixths of its intended speed. Nothing here has been checked on a PAL console |
-| Game Gear | `--target gg` builds a native Game Gear cartridge: the 160x144 panel as 20 by 18 cells, palettes fitted from 4096 colours, the PSG's voices routed left and right on the headphones from a stereo source, and Start to pause. It plays in mednafen's Game Gear mode, and its capture matches the replay oracle pixel for pixel. It has not run on a Game Gear in its own mode yet |
+| Game Gear | `--target gg` builds a native Game Gear cartridge: the 160x144 panel as 20 by 18 cells, palettes fitted from 4096 colours, and Start to pause. It plays in mednafen's Game Gear mode, and its capture matches the replay oracle pixel for pixel. It has not run on a Game Gear in its own mode yet |
 | Regression set | Six clips of different kinds baked on every test run, once for the Master System and once for the Game Gear |
 | Hardware run | Done on 2026-10-17 on a Master System and a Game Gear, with no defect seen. The figures here still come from an emulator or a listing |
 
@@ -94,11 +94,11 @@ feature a console cannot carry says "Not possible" with the hardware reason.
 | One command from a video file to a cartridge | Yes | Yes | Yes, `--target gg` |
 | The picture fills the screen, scaled to cover and cropped | Yes | Yes | Yes, the 160 by 144 panel |
 | Black bars baked into a source are found and cropped | Yes | Yes | Yes |
-| Picture and sound step down from the best until the film fits | Yes. `--quality search` bakes down a 35-rung ladder, and sound takes the highest rate that still fits | Yes. A bake that overruns the cartridge steps the frame rate down through the same search, and sound goes last | Yes, the same search as the Master System |
+| Picture and sound step down from the best until the film fits | Yes. `--quality search` bakes down a 35-rung ladder, and sound takes the highest rate that still fits | Yes. A bake that overruns the cartridge halves the sound's sample rate, then steps the frame rate down through the same search, and leaves sound out last | Yes, the same search as the Master System |
 | The largest standard cartridge, no added hardware | Yes, 128 MiB of character ROM | Yes, 1 MB, the most any Sega mapper revision decodes | Yes, 1 MB, the same mapper |
 | Dithering | Yes, `--dither`, on by default | Yes, `--dither`, on by default | Yes, `--dither`, on by default |
 | Palettes refit as the film changes | Yes, per scene | Yes, per frame, kept while they still fit | Yes, per frame, from 4096 colours |
-| Sound with no added hardware | Yes, ADPCM-B on the YM2610 | Yes, tone synthesis on the PSG | Yes, tone synthesis on the PSG, routed left and right on the headphones from a stereo source |
+| Sound with no added hardware | Yes, ADPCM-B on the YM2610 | Yes, 7.8 kHz samples through the PSG's three tone volumes | Yes, 7.8 kHz samples through the PSG's three tone volumes, in mono |
 | A silent build that gives sound's room to the picture | Yes, `--silent`. Sound has its own ROM, so leaving it out frees no picture room | Yes, `--silent` | Yes, `--silent` |
 | Subtitles from a SubRip file | Yes | Yes, burned into the picture, so they cannot be switched off | Yes, burned into the picture, so they cannot be switched off |
 | Play and pause | Yes | Yes. Pause on the console, Start on a Game Gear | Yes, Start |
@@ -168,25 +168,37 @@ over are held black by the player.
 
 ### Sound
 
-Sound comes from the PSG by tone synthesis. The baker reads the soundtrack
-once a field and picks its three strongest notes, leaving out the harmonics
-of a note already chosen. Each held note stays on its own channel, and the
-volume follows the scene's loudness over the surrounding 8 seconds, so quiet
-passages stay audible. High-frequency noise rides on the noise channel. Only
-registers that changed are written: 3 to 6 bytes a field on the regression
-films, under 0.4 KB of ROM a second. The player writes them to the PSG before
-the field's picture, 34 T-states apart, and the transfer loop is untouched.
-Speech and dense mixes come out as tones; music with a clear melody survives
-best. `--silent` leaves sound out and gives its 15 bytes a field back to the
-picture. The player never enables the line interrupt, so the whole field,
-active display included, stays free for the transfer loop. It has played on a
-Master System and a Game Gear.
+Sound is the film's own recording, played as samples on the PSG. The chip has
+no sample channel, so each of its three tone channels is set to a period of
+one, which holds its output steady, and its volume register becomes the
+output level. Three voices together reach far more levels than one: in a
+model of the chip they came out about 7 dB cleaner. The baker limits the
+soundtrack to 3.5 kHz, evens out its loudness, and searches for the sequence
+of volume writes whose sum follows it most closely.
 
-To hear a bake before it reaches a console, `uv --project tools run python tools/scripts/render_psg.py assets/movie.bin --out film.wav` plays the stream's PSG writes through a model of the SN76489: the three square-wave tones, the noise channel's 16-bit shift register and the 2 dB attenuation steps, and both headphone sides of a Game Gear film with `--target gg`. It is a model, so the console's own speaker stays the verdict.
+The replay writes one sample about every two raster lines, 7.8 kHz, between
+blocks of picture, and keeps playing on the same beat after the picture is
+done. The baker knows the T-state each write lands on and aims the samples at
+those moments. Every write to the VDP still keeps its floor. The player never
+enables the line interrupt. A sample costs a byte, so sound takes about 7.7
+KB of ROM a second and some of each field.
 
-It still writes the PSG once, at boot: full attenuation on all four channels.
-A console powers up with its tone channels audible, so leaving the chip alone
-would hum through the whole film.
+A film that overruns the cartridge first halves the sample rate, before the
+picture loses a frame; `--silent` leaves sound out and gives its room and time
+back to the picture. The bake report names the rate. With `--menu`, drawing
+the menu costs about 7% of the sound while it is up, and nothing while it is
+hidden. A Game Gear plays the
+same samples in mono on both sides of the headphones.
+
+This sound has not run on a console yet. To hear a bake before it does,
+`uv --project tools run python tools/scripts/render_psg.py assets/movie.bin --out film.wav`
+plays the stream's samples through a model of the SN76489, at the moments the
+replay writes them. It is a model, so the console's own speaker stays the
+verdict.
+
+At boot, and whenever a film pauses, stops or ends, the player writes full
+attenuation to all four channels. A console powers up with its tone channels
+audible, so leaving the chip alone would hum.
 
 ### Prior art
 
@@ -224,7 +236,7 @@ Every figure here carries its source in [AGENTS.md](AGENTS.md).
 | Colours | 64, in two palettes of 16 | A cell of 8x8 pixels draws from one palette, so a cell has 16 colours; the second palette keeps its last 4 for the menu, so the film has 28 |
 | Colours, Game Gear | 4096, in two palettes of 16, two bytes an entry | The closing run carries 64 palette bytes instead of 32, inside the same guarded vertical-blank copy |
 | Screen, Game Gear | 160x144, the centre of the 256x192 raster | The film is 20 by 18 cells, so a field moves fewer cells |
-| Stereo, Game Gear | Port `$06` routes each PSG channel left and right, on the headphones only | One pan byte a field at most, kind `0x08` |
+| PSG samples | One volume write about every two lines, at least 34 T-states from the last | Kinds `0x09` to `0x0D` carry them between blocks of picture and after it |
 | Field rate, NTSC | 59.9227 Hz, 228 T-states a line, 262 lines | One chunk of the stream a field |
 | Cartridge | 64 banks of 16 KB through the Sega mapper, two of them code | The baker's ceiling today is 62 banks of film |
 | Work RAM | 8 KB at `$C000`, mirrored at `$E000` | The mapper registers live in the mirror |
@@ -547,10 +559,10 @@ strength, two-second windows, so a bank either way moves the figure by half:
 |---|---|---|---|
 | Synthetic block field | synthetic | 5.0 | 12s |
 | Sintel trailer | 3D animation | 3.0 | 20s |
-| Popeye for President | hand-drawn cartoon | 3.5 | 17s |
-| Vespero en Hong Kong | live action | 5.0 | 12s |
-| Cute Colorful Bird | animals | 4.0 | 15s |
-| Bhagoria dance | people | 4.5 | 13s |
+| Popeye for President | hand-drawn cartoon | 4.0 | 15s |
+| Vespero en Hong Kong | live action | 5.5 | 11s |
+| Cute Colorful Bird | animals | 4.5 | 13s |
+| Bhagoria dance | people | 5.0 | 12s |
 
 Cost varies with the footage far more than with any setting, so compare two
 cartridges only when they came from the same source window. Nothing here
@@ -564,14 +576,14 @@ Thirty seconds of the Sintel trailer from 0:10, baked with the defaults:
 
 | Quantity | Value |
 |---|---|
-| Frame rate | 5 fps, stepped down from 12 so the film fits 62 banks |
-| Frames | 149 |
+| Frame rate | 6 fps with sound at half rate, stepped down from 12 so the film fits 62 banks |
+| Frames | 179 |
 | Stream | 933,888 bytes across 57 banks |
 | Cartridge | 966,656 bytes |
-| Patterns uploaded | 19,340, with no cell left stale and no slot collision |
+| Patterns uploaded | 14,157, with no cell left stale and no slot collision |
 | Lag behind the source | 0.003 s median, 0.022 s worst |
-| Sound | 8,931 PSG writes |
-| Displayed error | 0.02072 |
+| Sound | 118,846 samples, 4.0 kHz |
+| Displayed error | 0.02032 |
 
 It plays in mednafen.
 
@@ -592,6 +604,7 @@ replay oracle: a console run shows the picture holds, and measures nothing.
 | `test_transport_on_z80.py` | The built transport decides on a Z80 which press does what, how long the overlay stays up, and what wakes a stopped player |
 | `test_replay_on_z80.py`, `test_gg_build.py` | The built replay of each console runs on a Z80 with the V counter held at chosen lines, and no palette byte or flip reaches the VDP outside the window, 32 bytes on the Master System and 64 on the Game Gear |
 | `test_screen_on_z80.py` | Putting either built console at rest, at boot and whenever a film ends, stops or faults, attenuates every PSG channel and clears the screen |
+| `test_sound_on_z80.py`, `test_samples_on_z80.py`, `test_rest_on_z80.py` | Each built cartridge plays a film's samples on a Z80 with no gap over eight lines, and Up, pause, button 2, a jump and a corrupt stream leave it silent |
 | `check_rom.py` | Both cartridges carry `TMR SEGA`, their console's region and a checksum that matches the body |
 | Regression set | Six films of different kinds bake on every test run for both consoles, each held to a measured error and bank budget |
 
@@ -604,7 +617,7 @@ with an Everdrive, and saw no defect. The two consoles settle different things:
 |---|---|---|
 | VDP write spacing in the transfer loop | Yes | Yes: the same VDP core at the same clock |
 | The overlay and diagnostics drawn during play | Yes | Yes: their writes go through the same paced paths |
-| Sound from the PSG | Yes | Yes: the same chip |
+| Sound from the PSG | Not yet: the run came before sampled sound | Not yet: the run came before sampled sound |
 | Colour | Yes | No: the Game Gear remaps the palette onto its own |
 | The screen edges | Yes | No: in Master System mode it shows only the centre 160x144 |
 
@@ -732,7 +745,7 @@ frame's new ones into slots the screen is not showing.
 <br>
 
 Yes, two ways. `--target gg` builds a native Game Gear cartridge that uses
-the whole 160x144 panel, a 4096-colour palette and stereo on the headphones;
+the whole 160x144 panel, and a 4096-colour palette;
 it has run only in mednafen so far. A Game Gear with an Everdrive also runs
 the Master System cartridge, which is how write timing was checked; in that
 mode it shows only the centre 160x144 of the picture and remaps the palette.
@@ -753,11 +766,11 @@ intended speed. Nothing here has been checked on a PAL console.
 <summary><strong>What does the sound sound like?</strong></summary>
 <br>
 
-The PSG has three square-wave tone channels and a noise channel, and no
-sample channel. The baker follows the soundtrack's three strongest notes and
-its loudness, so a clear melody comes through and speech comes out as tones.
-Sample playback through the volume registers would sound closer, and it would
-take time from the transfer loop that the picture uses now.
+Like the film's own sound over a small, slightly noisy speaker. The PSG has no
+sample channel, so the player moves the volume of its three tone channels
+about 7,800 times a second. Speech is understandable and music is itself,
+without the highest notes: nothing above 3.5 kHz is kept. A film too long for
+that rate plays at half of it, which sounds duller.
 
 </details>
 
