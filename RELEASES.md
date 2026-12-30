@@ -1,3 +1,15 @@
+# [1.3.0](https://github.com/gufranco/smsgg-media-player/compare/v1.2.2...v1.3.0) (2026-12-30)
+
+
+### Bug Fixes
+
+* **sound:** keep a late sound track late ([d6e6835](https://github.com/gufranco/smsgg-media-player/commit/d6e68354180a0912f67a6771e7727e16ab0f92aa))
+
+
+### Features
+
+* **picture:** draw tiles by how they look ([2a7f850](https://github.com/gufranco/smsgg-media-player/commit/2a7f850b6ba87db3cfc40f9d2485ea51400172d4))
+
 ## [1.2.2](https://github.com/gufranco/smsgg-media-player/compare/v1.2.1...v1.2.2) (2026-12-17)
 
 

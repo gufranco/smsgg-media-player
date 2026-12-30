@@ -457,7 +457,7 @@ wheels = [
 
 [[package]]
 name = "smsggmedia"
-version = "1.2.2"
+version = "1.3.0"
 source = { editable = "." }
 dependencies = [
     { name = "fmvcore" },
