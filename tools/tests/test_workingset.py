@@ -121,6 +121,34 @@ class TestAllocate:
         assert str(refused.value) == "patterns must be rows of 32 bytes, got (2, 16)"
 
 
+class TestRelabel:
+    def test_a_relabelled_tile_is_found_by_the_pixels_it_draws(self):
+        # Arrange
+        cache = workingset.WorkingSet(capacity=4)
+        cache.allocate(patterns([1]), referenced=set())
+        cache.redraw(0, bytes([7] * 32))
+
+        # Act
+        cache.relabel(np.array([0]))
+
+        # Assert
+        assert cache.slots_of(patterns([1, 7])).tolist() == [workingset.UNPLACED, 0]
+
+    def test_two_slots_drawing_the_same_pixels_both_stay_usable(self):
+        # Arrange
+        cache = workingset.WorkingSet(capacity=2)
+        cache.allocate(patterns([1, 7]), referenced=set())
+        cache.redraw(0, bytes([7] * 32))
+        cache.relabel(np.array([0]))
+
+        # Act
+        result = cache.allocate(patterns([5]), referenced={1})
+
+        # Assert
+        assert result.slots.tolist() == [0]
+        assert cache.slots_of(patterns([5, 7])).tolist() == [0, 1]
+
+
 class TestResidents:
     def test_an_empty_set_has_no_residents(self):
         # Arrange

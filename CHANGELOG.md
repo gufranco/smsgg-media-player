@@ -11,6 +11,7 @@ README under "Quality". This file carries the ones that cost time.
 
 ## Contents
 
+- [A refused tile came back by its old name](#a-refused-tile-came-back-by-its-old-name)
 - [A late sound track stays late](#a-late-sound-track-stays-late)
 - [Tiles drawn by how they look](#tiles-drawn-by-how-they-look)
 - [Dither and judge by light](#dither-and-judge-by-light)
@@ -37,6 +38,24 @@ README under "Quality". This file carries the ones that cost time.
 - [Four parameters checked against the conditions that changed](#four-parameters-checked-against-the-conditions-that-changed)
 - [The film was promising a frame rate it could not hold](#the-film-was-promising-a-frame-rate-it-could-not-hold)
 - [An unrolled loop that every check approved](#an-unrolled-loop-that-every-check-approved)
+
+## A refused tile came back by its old name
+
+One frame of the README's own Game Gear demo showed a reddish checkerboard
+during a fade. The baker had refused a resident tile there, because its dots
+were redrawn for an older palette and looked worse than its plain tile. Then
+the cells asked for that plain tile afresh, and the cache, which files a tile
+under its plain pixels, handed the same resident back.
+
+A resident that looks worse than its name promises, averaged over the cells it
+would serve, is now filed under the pixels it draws, and the tile is sent
+again. In that frame the worst cell's blurred error fell from 0.064 to 0.036
+for two more tiles. Over the six films' test windows the mean blurred error
+fell 1.4% on Hong Kong, 1.2% on Sintel and 0.8% on Popeye on the Master
+System, moved by less than 0.1% everywhere else, and no film lost.
+
+Filing it as soon as one cell looked worse was tried too: Sintel then lost
+0.1% on the Master System and grew 3%.
 
 ## A late sound track stays late
 

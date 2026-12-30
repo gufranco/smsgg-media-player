@@ -243,6 +243,19 @@ class TestReusingATile:
         # Assert
         assert result.tolist() == [green]
 
+    def test_a_tile_refused_for_its_redrawn_dots_is_sent_again(self):
+        # Arrange
+        fitted = one_cell(tile(2))
+        cache, (green,) = resident(tile(2))
+        cache.redraw(green, pattern.pack_patterns(tile(1)[None])[0].tobytes())
+
+        # Act
+        result = place(fitted, fitted.render(), cache, nothing_shown(1))
+
+        # Assert
+        assert cache.drawn(result.cell_slot).tolist() == [tile(2).tolist()]
+        assert len(result.uploads) == 1
+
 
 class TestClosestStandIns:
     def _stand_in(self, fitted, cache, slot, candidates):

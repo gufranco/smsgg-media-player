@@ -68,13 +68,26 @@ class WorkingSet:
         return Allocation(slots=slots, uploads=uploads)
 
     def _claim(self, slot: int, payload: bytes) -> int:
-        previous = self._occupant[slot]
-        if previous is not None:
-            del self._where[previous]
+        self._forget(slot)
         self._occupant[slot] = payload
         self._where[payload] = slot
         self._drawn[slot] = payload
         return slot
+
+    def _forget(self, slot: int) -> None:
+        previous = self._occupant[slot]
+        if previous is not None and self._where.get(previous) == slot:
+            del self._where[previous]
+
+    def relabel(self, slots: npt.NDArray[np.integer]) -> None:
+        for slot in map(int, slots):
+            self._forget(slot)
+            self._occupant[slot] = self._drawn[slot]
+            self._where.setdefault(self._drawn[slot], slot)
+
+    def slots_of(self, patterns: npt.NDArray[np.uint8]) -> npt.NDArray[np.int32]:
+        held = [self._where.get(row.tobytes(), UNPLACED) for row in patterns]
+        return np.array(held, dtype=np.int32)
 
     def redraw(self, slot: int, payload: bytes) -> None:
         if self._occupant[slot] is None or len(payload) != PATTERN_BYTES:

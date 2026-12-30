@@ -87,8 +87,10 @@ def _upload_fresh(
         fresh, fitted, room=plan.room, strength=scene.rules.strength
     )
     keep, mapping = within_ceiling(keep, mapping, scene.rules.upload_ceiling)
-    allocation = scene.cache.allocate(pattern.pack_patterns(keep), referenced=plan.protected)
+    patterns = pattern.pack_patterns(keep)
     served = mapping >= 0
+    _relabel_spoiled(scene, scene.cache.slots_of(patterns)[mapping[served]], cells[served])
+    allocation = scene.cache.allocate(patterns, referenced=plan.protected)
     placed = np.full(mapping.shape, workingset.UNPLACED, dtype=np.int32)
     placed[served] = allocation.slots[mapping[served]]
     standing = served.copy()
@@ -186,13 +188,31 @@ def _still_good(scene: Scene, reused: npt.NDArray[np.int32]) -> npt.NDArray[np.i
     cells = np.flatnonzero(reused >= 0)
     if cells.size == 0:
         return reused
-    slots, choice = reused[cells], scene.fitted.choice[cells]
-    source = scene.view.seen[cells]
+    result = reused.copy()
+    result[cells[_redraw_harm(scene, reused[cells], cells) > WORSE_BY]] = workingset.UNPLACED
+    return result
+
+
+def _relabel_spoiled(
+    scene: Scene, slots: npt.NDArray[np.int32], cells: npt.NDArray[np.intp]
+) -> None:
+    held = slots >= 0
+    if not np.any(held):
+        return
+    harm = _redraw_harm(scene, slots[held], cells[held])
+    distinct, owner = np.unique(slots[held], return_inverse=True)
+    mean = np.bincount(owner.reshape(-1), harm) / np.bincount(owner.reshape(-1))
+    scene.cache.relabel(distinct[mean > WORSE_BY])
+
+
+def _redraw_harm(
+    scene: Scene, slots: npt.NDArray[np.int32], cells: npt.NDArray[np.intp]
+) -> npt.NDArray[np.float64]:
+    choice, source = scene.fitted.choice[cells], scene.view.seen[cells]
     drawn = sight.distance(_looks(scene, scene.cache.drawn(slots), choice), source)
     plain = sight.distance(_looks(scene, scene.cache.plain(slots), choice), source)
-    result = reused.copy()
-    result[cells[drawn > plain + WORSE_BY]] = workingset.UNPLACED
-    return result
+    harm: npt.NDArray[np.float64] = drawn - plain
+    return harm
 
 
 def _looks(

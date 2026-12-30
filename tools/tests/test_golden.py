@@ -23,14 +23,14 @@ class Golden:
 
 
 GOLDENS = (
-    Golden(target.MASTER_SYSTEM, GEOMETRY, 58717, 4, 0.03093),
-    Golden(target.MASTER_SYSTEM, GEOMETRY, 56392, 4, 0.03237, menu=True),
+    Golden(target.MASTER_SYSTEM, GEOMETRY, 58507, 4, 0.03100),
+    Golden(target.MASTER_SYSTEM, GEOMETRY, 56670, 4, 0.03219, menu=True),
     Golden(
         target.GAME_GEAR,
         bake.Geometry(columns=20, rows=18, top_row=3, left_column=6),
-        55021,
+        55125,
         4,
-        0.01785,
+        0.01783,
     ),
 )
 

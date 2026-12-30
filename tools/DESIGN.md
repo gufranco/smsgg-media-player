@@ -618,9 +618,14 @@ never keeps a tile from an earlier frame it did not match.
 
 `place` runs in this order. Residents are matched, and one whose drawn tile
 looks worse here than its plain tile did is refused, `_still_good`. The rest
-share the free slots. The tiles about to be sent are then drawn again,
-`refined`, and last every cell that did not get its own tile takes the closest
-one available, `closest_standins`.
+share the free slots. A tile they need can carry the name of a resident whose
+dots were redrawn for an older palette. When that resident looks worse than
+the name promises over the cells it would serve, on average,
+`_relabel_spoiled` files it under the pixels it really draws and the tile is
+sent again. Without that, one frame of a fade in the Sintel trailer showed a
+reddish checkerboard on the Game Gear. The tiles about to be sent are then
+drawn again, `refined`, and last every cell that did not get its own tile takes
+the closest one available, `closest_standins`.
 
 #### `refined`
 
