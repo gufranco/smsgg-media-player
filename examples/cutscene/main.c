@@ -1,12 +1,14 @@
+#include <string.h>
+
 #include "SMSlib.h"
 #include "fmv/fmv.h"
 #include "movie.h"
 
-#define TITLE_COLUMN 7
-#define TITLE_ROW    7
-#define NAME_ROW     9
-#define PROMPT_ROW   13
-#define OUTCOME_ROW  15
+#define SCREEN_COLUMNS 32u
+#define TITLE_ROW      7u
+#define SUBTITLE_ROW   9u
+#define PROMPT_ROW     13u
+#define OUTCOME_ROW    15u
 
 SMS_EMBED_SEGA_ROM_HEADER(0, 0);
 
@@ -18,22 +20,29 @@ static const char *outcome_text(fmv_result outcome)
     case FMV_SKIPPED:
         return "CUTSCENE SKIPPED";
     default:
-        return "FILM DAMAGED";
+        return "CUTSCENE DAMAGED";
     }
 }
 
-static void draw_title(fmv_result outcome)
+static void draw_centred(u8 row, const char *text)
+{
+    const u8 column = (u8)((SCREEN_COLUMNS - strlen(text)) / 2u);
+
+    SMS_printatXY(column, row, text);
+}
+
+static void draw_title(const char *prompt, const char *outcome)
 {
     SMS_displayOff();
     SMS_autoSetUpTextRenderer();
-    SMS_printatXY(TITLE_COLUMN, TITLE_ROW, "SMS MEDIA PLAYER");
-    SMS_printatXY(TITLE_COLUMN, NAME_ROW, "CUTSCENE EXAMPLE");
-    SMS_printatXY(TITLE_COLUMN, PROMPT_ROW, "PRESS 1 TO REPLAY");
-    SMS_printatXY(TITLE_COLUMN, OUTCOME_ROW, outcome_text(outcome));
+    draw_centred(TITLE_ROW, "SMSGG MEDIA PLAYER");
+    draw_centred(SUBTITLE_ROW, "CUTSCENE EXAMPLE");
+    draw_centred(PROMPT_ROW, prompt);
+    draw_centred(OUTCOME_ROW, outcome);
     SMS_displayOn();
 }
 
-static void wait_for_replay(void)
+static void wait_for_button_1(void)
 {
     do {
         SMS_waitForVBlank();
@@ -45,8 +54,9 @@ void main(void)
     fmv_options options = fmv_defaults();
 
     options.menu = CUTSCENE_MENU;
+    draw_title("PRESS 1 TO PLAY", "");
     for (;;) {
-        draw_title(fmv_play(&movie, &options));
-        wait_for_replay();
+        wait_for_button_1();
+        draw_title("PRESS 1 TO REPLAY", outcome_text(fmv_play(&movie, &options)));
     }
 }

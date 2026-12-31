@@ -776,6 +776,7 @@ Nothing below has run on a console since, and each is unverified until it has:
   goes.
 - **The playback loop and the controls**: pause, 1, a held Left or Right, stop
   and play again.
+- **The cutscene example**, which opens on its title and waits for button 1.
 - **PAL.** `--region pal` has never met a 50 Hz console.
 - **The screen reset, palette and display writes** in `src/vdp.s`, which used
   to go through SMSlib.

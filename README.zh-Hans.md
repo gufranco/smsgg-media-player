@@ -5,7 +5,7 @@
 <strong>在原装 Sega Master System 和 Game Gear 上各以自己的模式全屏播放视频，<br>
 影片播放的同时，图块在 VRAM 中分页调入。</strong>
 
-[English](README.md) | [日本語](README.ja.md) | 简体中文 | [繁體中文（香港）](README.zh-HK.md)
+[English](README.md) | [日本語](README.ja.md) | 简体中文 | [繁體中文 (香港)](README.zh-HK.md)
 
 [![ci](https://img.shields.io/github/actions/workflow/status/gufranco/smsgg-media-player/ci.yml?branch=main&style=flat-square&label=ci)](https://github.com/gufranco/smsgg-media-player/actions/workflows/ci.yml)
 [![release](https://img.shields.io/github/v/release/gufranco/smsgg-media-player?style=flat-square&label=release)](https://github.com/gufranco/smsgg-media-player/releases/latest)
@@ -152,7 +152,7 @@ Master System 和 Game Gear **在 16 KB VRAM 中可寻址 512 个图案**，而 
 
 唯一的彩色播放器 [gligli 的 Bad Apple 3D](https://www.smspower.org/Homebrew/BadApple3DFullLength-SMS) 是诚实的基准：256x192、12.5 fps、2,724 帧，三分三十八秒，占满 4 MB ROM，底下还有 10.3 kHz 的采样音频。它绘制 28 种不同的颜色，在硬件可同时显示的 32 种之内，因此它并不构成超出这一数量的先例。
 
-它的编码器源代码尚未找到。GliGli 的 [tiler](https://github.com/gligli/tiler) 仓库是后来的另一个项目，是一个名为 TileMotion 的通用视频编解码器，其调色板为 RGBA8888，参考解码器为 HTML5 Canvas，其中没有 Z80 或 Master System 目标。本文件的早期版本把它当作 Bad Apple 的编码器引用，这是错误的。
+它的编码器源代码尚未找到。GliGli 的 [tiler](https://github.com/gligli/tiler) 仓库是后来的另一个项目，是一个名为 TileMotion 的通用视频编解码器，其调色板为 RGBA8888，参考解码器为 HTML5 Canvas，其中没有 Z80 或 Master System 目标。
 
 该工作中的一项技术沿用到了本设计中。除消隐期外也在有效显示期写入 VRAM，大约能让预算翻倍，由编码器离线计算切换点，播放器因此从不根据光栅位置分支。
 
@@ -322,7 +322,7 @@ redraw_my_game();
 | PSG | 三个音调通道，除非用 `FMV_AUDIO=no` 构建 | 噪声通道，影片开始时静音 |
 | 时间 | 每一场。两次 tick 之间约剩 850 T-states | 更长的工作会跳过声音采样，绝不会拖慢画面 |
 
-[`examples/cutscene/`](examples/cutscene) 是一个播放影片后继续运行的游戏，用生成的文件夹构建。`make example` 在工具链镜像中从 `build/bundle` 构建它，`FMV_MENU=yes` 添加菜单。有一项测试在模拟主机上运行构建出的游戏，带菜单和不带菜单、两种主机都测。
+[`examples/cutscene/`](examples/cutscene) 是一个播放影片后继续运行的游戏，用生成的文件夹构建，流程是等待按下 1 键的标题、影片、跳过、结果和重播。`make example` 在工具链镜像中从 `build/bundle` 构建它，`FMV_AUDIO=no` 去掉声音，`FMV_MENU=yes` 添加菜单。有一项测试在模拟主机上运行构建出的游戏，带菜单和不带菜单、两种主机都测。
 
 ## 画质
 
@@ -607,7 +607,7 @@ make timing TARGET=gg
 | 版本管理 | [python-semantic-release](https://python-semantic-release.readthedocs.io/)，由提交标题驱动 |
 | 代码检查与格式化 | [ruff](https://docs.astral.sh/ruff/)，配置在 [`tools/pyproject.toml`](tools/pyproject.toml) 中 |
 | 类型 | strict 模式下的 [mypy](https://mypy-lang.org/) |
-| 依赖更新 | [Dependabot](.github/dependabot.yml)，每周一次 |
+| 依赖更新 | [Dependabot](.github/dependabot.yml)，每周一次；Python 版本和 CI 运行器镜像由 [Renovate](renovate.json) 更新 |
 
 ### 稳定性
 

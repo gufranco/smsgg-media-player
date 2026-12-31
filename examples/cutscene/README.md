@@ -11,13 +11,14 @@ the baker emitted. The bundle's own guide shows the same few lines.
 
 ## What it does
 
-1. Plays the cutscene with `fmv_play`, skippable on 1, 2 or Pause. On the
-   Game Gear, Start takes the place of Pause.
-2. Draws its own title screen, which says whether the cutscene finished, was
+1. Draws its title screen.
+2. Waits for button 1, then plays the cutscene with `fmv_play`, skippable on
+   1, 2 or Pause. On the Game Gear, Start takes the place of Pause.
+3. Draws its title screen again, which says whether the cutscene finished, was
    skipped or was damaged.
-3. Waits for button 1 to play it again.
+4. Waits for button 1 to play it again.
 
-Step 2 is the part that matters. The film took all of video memory, and the
+Step 3 is the part that matters. The film took all of video memory, and the
 game loads its own letters again and carries on in its own loop.
 
 ## Building it
@@ -40,8 +41,8 @@ baked with `--menu`.
 ## Checking it
 
 [`test_example_on_z80.py`](../../tools/tests/test_example_on_z80.py) plays the
-built game on a simulated console: the film runs, a button skips it, the title
-says so, and button 1 plays it again. CI builds and plays it on every pull
+built game on a simulated console: the title waits, button 1 plays the film, a
+button skips it, the title says so, and button 1 plays it again. CI builds and plays it on every pull
 request and every push to main.
 
 ## What it does not cover

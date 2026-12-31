@@ -5,7 +5,7 @@
 <strong>改造なしのSega Master SystemとGame Gearで、それぞれ本来のモードでフルスクリーン動画を再生し、<br>
 再生中にタイルをVRAMへページングします。</strong>
 
-[English](README.md) | 日本語 | [简体中文](README.zh-Hans.md) | [繁體中文（香港）](README.zh-HK.md)
+[English](README.md) | 日本語 | [简体中文](README.zh-Hans.md) | [繁體中文 (香港)](README.zh-HK.md)
 
 [![ci](https://img.shields.io/github/actions/workflow/status/gufranco/smsgg-media-player/ci.yml?branch=main&style=flat-square&label=ci)](https://github.com/gufranco/smsgg-media-player/actions/workflows/ci.yml)
 [![release](https://img.shields.io/github/v/release/gufranco/smsgg-media-player?style=flat-square&label=release)](https://github.com/gufranco/smsgg-media-player/releases/latest)
@@ -153,7 +153,7 @@ Master SystemとGame Gearが扱えるのは**16 KBのVRAMに512パターン**で
 唯一のカラープレイヤーである[gligli's Bad Apple
 3D](https://www.smspower.org/Homebrew/BadApple3DFullLength-SMS)が、実質的なベンチマークです。256x192、12.5 fpsで2,724フレーム、3分38秒の映像で4 MBのROMを埋め、その下に10.3 kHzのサンプリング音声を流しています。描画する色は28色で、ハードウェアが同時に表示できる32色の範囲内なので、その上限を超える前例にはなりません。
 
-そのエンコーダーのソースは見つかっていません。GliGliの[tiler](https://github.com/gligli/tiler)リポジトリは後年の別プロジェクトで、TileMotionという汎用ビデオコーデックです。パレットはRGBA8888、リファレンスデコーダーはHTML5 Canvasで、Z80やMaster Systemのターゲットは含まれていません。このファイルの以前の版ではこれをBad Appleのエンコーダーとして挙げていましたが、それは誤りでした。
+そのエンコーダーのソースは見つかっていません。GliGliの[tiler](https://github.com/gligli/tiler)リポジトリは後年の別プロジェクトで、TileMotionという汎用ビデオコーデックです。パレットはRGBA8888、リファレンスデコーダーはHTML5 Canvasで、Z80やMaster Systemのターゲットは含まれていません。
 
 その成果から1つの技法をこの設計に取り入れています。ブランキング期間に加えてアクティブ表示期間にもVRAMへ書き込むと転送量はおよそ2倍になり、切り替え位置はエンコーダーがオフラインで計算するので、プレイヤーがラスターに応じて分岐することはありません。
 
@@ -325,7 +325,7 @@ redraw_my_game();
 | PSG | 3つのトーンチャンネル。`FMV_AUDIO=no`でビルドした場合を除きます | ノイズチャンネル。映像の開始時にミュートします |
 | 時間 | 毎フィールド。2回のtickの間に約850 Tステートが残ります | これより長い処理はサウンドのサンプルを飛ばしますが、映像は遅くなりません |
 
-[`examples/cutscene/`](examples/cutscene)は、書き出したフォルダーからビルドした、映像を再生してから続きへ進むゲームです。`make example`はツールチェーンのイメージ内で`build/bundle`からビルドし、`FMV_MENU=yes`でメニューが加わります。テストは、ビルドしたゲームをシミュレーションしたコンソール上で、両コンソールについてメニューの有無の両方でプレイします。
+[`examples/cutscene/`](examples/cutscene)は、書き出したフォルダーからビルドした、映像を再生してから続きへ進むゲームです。1ボタンを待つタイトル、映像、スキップ、結果、もう一度再生、という流れです。`make example`はツールチェーンのイメージ内で`build/bundle`からビルドし、`FMV_AUDIO=no`は音声を外し、`FMV_MENU=yes`はメニューを加えます。テストは、ビルドしたゲームをシミュレーションしたコンソール上で、両コンソールについてメニューの有無の両方でプレイします。
 
 ## 品質
 
@@ -610,7 +610,7 @@ make timing TARGET=gg
 | バージョニング | [python-semantic-release](https://python-semantic-release.readthedocs.io/)。コミットの件名から決まります |
 | リントとフォーマット | [ruff](https://docs.astral.sh/ruff/)。設定は[`tools/pyproject.toml`](tools/pyproject.toml)にあります |
 | 型 | strictモードの[mypy](https://mypy-lang.org/) |
-| 依存関係の更新 | [Dependabot](.github/dependabot.yml)、毎週 |
+| 依存関係の更新 | [Dependabot](.github/dependabot.yml)、毎週。PythonのバージョンとCIランナーのイメージは[Renovate](renovate.json) |
 
 ### 安定性
 

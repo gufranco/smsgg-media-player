@@ -5,7 +5,7 @@
 <strong>Full-screen video on a stock Sega Master System or Game Gear,<br>
 each in its own mode, its tiles paged through VRAM while the film plays.</strong>
 
-English | [日本語](README.ja.md) | [简体中文](README.zh-Hans.md) | [繁體中文（香港）](README.zh-HK.md)
+English | [日本語](README.ja.md) | [简体中文](README.zh-Hans.md) | [繁體中文 (香港)](README.zh-HK.md)
 
 [![ci](https://img.shields.io/github/actions/workflow/status/gufranco/smsgg-media-player/ci.yml?branch=main&style=flat-square&label=ci)](https://github.com/gufranco/smsgg-media-player/actions/workflows/ci.yml)
 [![release](https://img.shields.io/github/v/release/gufranco/smsgg-media-player?style=flat-square&label=release)](https://github.com/gufranco/smsgg-media-player/releases/latest)
@@ -221,8 +221,7 @@ sets no precedent for exceeding them.
 Its encoder source has not been located. GliGli's [tiler](https://github.com/gligli/tiler)
 repository is a later and different project, a general video codec named
 TileMotion whose palettes are RGBA8888 and whose reference decoder is HTML5
-Canvas, with no Z80 or Master System target in it. An earlier revision of this
-file cited it as the Bad Apple encoder, which was wrong.
+Canvas, with no Z80 or Master System target in it.
 
 One technique from that work carries into this design. Writing VRAM during
 active display as well as blanking roughly doubles the budget, with the encoder
@@ -400,7 +399,7 @@ redraw_my_game();
 | PSG | The three tone channels, unless built with `FMV_AUDIO=no` | The noise channel, muted when the film starts |
 | Time | Every field. About 850 T-states are left between two ticks | Longer work skips samples of sound and never slows the picture |
 
-[`examples/cutscene/`](examples/cutscene) is a game that plays a film and carries on, built from an emitted folder. `make example` builds it from `build/bundle` in the toolchain image, and `FMV_MENU=yes` adds the menu. A test plays the built game on the simulated console, with and without the menu, on both consoles.
+[`examples/cutscene/`](examples/cutscene) is a game that plays a film and carries on, built from an emitted folder: a title that waits for button 1, the film, a skip, the result and a replay. `make example` builds it from `build/bundle` in the toolchain image, `FMV_AUDIO=no` leaves the sound out, and `FMV_MENU=yes` adds the menu. A test plays the built game on the simulated console, with and without the menu, on both consoles.
 
 ## Quality
 
@@ -787,7 +786,7 @@ credit and licence is in [`tools/clips.manifest.json`](tools/clips.manifest.json
 | Versioning | [python-semantic-release](https://python-semantic-release.readthedocs.io/), driven by commit subjects |
 | Lint and format | [ruff](https://docs.astral.sh/ruff/), configured in [`tools/pyproject.toml`](tools/pyproject.toml) |
 | Types | [mypy](https://mypy-lang.org/) in strict mode |
-| Dependency updates | [Dependabot](.github/dependabot.yml), weekly |
+| Dependency updates | [Dependabot](.github/dependabot.yml), weekly, and [Renovate](renovate.json) for the Python version and the CI runner image |
 
 ### Stability
 
