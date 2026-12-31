@@ -16,7 +16,7 @@ from fmvcore.traits import traits_of
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from smsggmedia import capture, console, frames, lattice, limits, preview, target
+from smsggmedia import capture, frames, lattice, limits, preview, region, target
 
 SAMPLE_EVERY: Final = 8
 LAG_WINDOW: Final = 600
@@ -98,7 +98,7 @@ def measure(
     blurred = [
         colour.blurred_error(played.fields[[field]], source[[field - lag]]) for field, lag in pairs
     ]
-    rate = console.NTSC_FIELD_HZ
+    rate = region.NTSC.field_hz
     return {
         "fields": int(played.fields.shape[0]),
         "frames": len(played.completes),
@@ -152,7 +152,7 @@ def write_sheet(path: Path, played: Played, source: np.ndarray) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="compare_capture")
-    parser.add_argument("--stream", type=Path, default=Path("assets/movie.bin"))
+    parser.add_argument("--stream", type=Path, default=Path("build/film/sms/assets/movie.bin"))
     parser.add_argument("--capture", type=Path, required=True)
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--start", type=float, required=True)
@@ -164,19 +164,19 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def decode_source(args: argparse.Namespace, played: Played, screen: Screen) -> np.ndarray:
-    seconds = played.fields.shape[0] / console.NTSC_FIELD_HZ
+    seconds = played.fields.shape[0] / region.NTSC.field_hz
     source = np.stack(
         list(
             frames.decode(
                 args.source,
                 width=screen.width,
                 height=screen.height,
-                fps=console.NTSC_FIELD_HZ,
+                fps=region.NTSC.field_hz,
                 start=args.start,
                 duration=seconds,
                 scaler=limits.DEFAULT_SCALER,
                 traits=traits_of(args.source, start=args.start, duration=seconds),
-                pixel_aspect=limits.PIXEL_ASPECT[args.target],
+                pixel_aspect=target.named(args.target).pixel_aspect,
             )
         )
     )

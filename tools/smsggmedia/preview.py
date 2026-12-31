@@ -9,11 +9,9 @@ import numpy as np
 import numpy.typing as npt
 from fmvcore import ffmpeg, video
 
-from smsggmedia import bake, capture, console, pattern
+from smsggmedia import bake, capture, pattern
 
 PREVIEW_FRAMES: Final = 4
-VIDEO_SUFFIXES: Final = frozenset({".mp4", ".mkv", ".mov"})
-FIELD_RATE: Final = Fraction(console.NTSC_CPU_HZ, console.NTSC_LINES * console.CYCLES_PER_LINE)
 CHECKED_FIELDS: Final = 60
 
 
@@ -41,22 +39,18 @@ def write(
     save_png(path, np.concatenate(rows, axis=0))
 
 
-def wants_video(path: Path) -> bool:
-    return path.suffix.lower() in VIDEO_SUFFIXES
-
-
 def field_count(blob: bytes) -> int:
     return int(capture.replay_fields(blob).fields.shape[0])
 
 
-def write_video(path: Path, *, blob: bytes, geometry: bake.Geometry) -> None:
+def write_video(path: Path, *, blob: bytes, geometry: bake.Geometry, rate: Fraction) -> None:
     fields = capture.replay_fields(blob).fields
     top = geometry.top_row * pattern.TILE_PX
     left = geometry.left_column * pattern.TILE_PX
     shown = np.ascontiguousarray(
         fields[:, top : top + geometry.height, left : left + geometry.width]
     )
-    picture = video.Picture(width=geometry.width, height=geometry.height, rate=FIELD_RATE)
+    picture = video.Picture(width=geometry.width, height=geometry.height, rate=rate)
     subprocess.run(video.writer_command(path, picture), input=shown.tobytes(), check=True)
     video.check(path, picture, list(shown[:CHECKED_FIELDS]))
 

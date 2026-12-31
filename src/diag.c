@@ -1,184 +1,139 @@
 #include "fmv/diag.h"
 
 #include "fmv/assert.h"
-#include "fmv/budget.h"
-#include "fmv/glyph.h"
-#include "fmv/osd.h"
-#include "fmv/vdpcopy.h"
+#include "fmv/console.h"
+#include "fmv/menuart.h"
+#include "fmv/panel.h"
+#include "fmv/stats.h"
 
-#define DIAG_ROWS          2u
-#define DIAG_ROW_TILES     5u
-#define DIAG_ROW_CELLS     (DIAG_ROW_TILES * 2u)
-#define DIAG_TILES         (DIAG_ROWS * DIAG_ROW_TILES)
-#define DIAG_FIRST_SPRITE  FMV_OSD_SPRITES
-#define DIAG_SAT_Y         (0x3F00u + DIAG_FIRST_SPRITE)
-#define DIAG_SAT_XN        (0x3F80u + DIAG_FIRST_SPRITE * 2u)
-#define DIAG_SPRITE_END    0xD0u
-#define DIAG_SPRITE_PIXELS 8u
-#define DIAG_X             108u
-#define DIAG_TOP_Y         103u
-#define DIAG_ROW_PITCH     12u
-#define DIAG_MAX_FOUR      9999u
-#define DIAG_MAX_TWO       99u
-#define DIAG_THOUSAND      1000u
-#define DIAG_HUNDRED       100u
-#define DIAG_STEP_INKS     0u
-#define DIAG_STEP_TOP      1u
-#define DIAG_STEP_BOTTOM   2u
-#define DIAG_STEP_TILE     3u
-#define DIAG_STEP_PLACE    (DIAG_STEP_TILE + DIAG_TILES)
-#define DIAG_STEP_DONE     (DIAG_STEP_PLACE + 1u)
-#define DIAG_INK_LINES     10u
-#define DIAG_TOP_LINES     63u
-#define DIAG_BOTTOM_LINES  46u
-#define DIAG_TILE_LINES    50u
-#define DIAG_PLACE_LINES   30u
+#define DIAG_SIDES      2u
+#define DIAG_FIELDS     (FMV_PANEL_DIAG_ROWS * DIAG_SIDES)
+#define DIAG_FIXED      (DIAG_FIELDS - FMV_DIAG_LIVE)
+#define DIAG_FOUR_NINES 9999u
+#define DIAG_TWO_NINES  99u
+#define DIAG_NO_LINES   0xFFu
 
-static const u8 diag_tiles[DIAG_TILES] = {191u, 240u, 241u, 242u, 243u, 245u, 246u, 247u, 250u, 251u};
+typedef struct {
+    const char *label;
+    u8 digits;
+} diag_field;
 
-static u8 diag_tile[FMV_GLYPH_TILE_BYTES];
-static u8 diag_cells[DIAG_ROWS * DIAG_ROW_CELLS];
-static u8 diag_next = DIAG_STEP_DONE;
+static const diag_field diag_fields[DIAG_FIELDS] = {
+    {"WIDTH", 3u},  {"HIGH", 3u},  {"FPS", 2u},    {"HOLD", 2u}, {"REUSE", 3u}, {"NOISE", 2u},
+    {"KEYS", 3u},   {"ROM", 3u},   {"HZ", 5u},     {"TILES", 3u}, {"FRAME", 4u}, {"OF", 4u},
+    {"KEY", 3u},    {"BANK", 2u},  {"UPDATE", 2u}, {"PEAK", 2u}, {"OVER", 4u},  {"SPARE", 3u},
+};
 
-static void diag_four(u8 at, u16 value)
+static u16 diag_values[DIAG_FIELDS];
+static u8 diag_at[DIAG_FIELDS];
+static u8 diag_lines = DIAG_NO_LINES;
+
+static u8 diag_row(u8 field)
 {
-    const u16 shown = value > DIAG_MAX_FOUR ? DIAG_MAX_FOUR : value;
-
-    FMV_ASSERT(at + 3u < DIAG_ROWS * DIAG_ROW_CELLS);
-    FMV_ASSERT(shown <= DIAG_MAX_FOUR);
-    diag_cells[at] = (u8)(shown / DIAG_THOUSAND);
-    diag_cells[at + 1u] = (u8)(shown / DIAG_HUNDRED % FMV_GLYPH_TENS);
-    diag_cells[at + 2u] = (u8)(shown / FMV_GLYPH_TENS % FMV_GLYPH_TENS);
-    diag_cells[at + 3u] = (u8)(shown % FMV_GLYPH_TENS);
+    FMV_ASSERT(field < DIAG_FIELDS);
+    return (u8)(FMV_PANEL_FIRST_DIAG + field / DIAG_SIDES);
 }
 
-static void diag_fill_top(const fmv_diagnostics *seen)
+static u16 diag_capped(u16 value, u16 most)
 {
-    diag_cells[0] = FMV_GLYPH_F;
-    diag_four(1u, seen->frame);
-    diag_cells[5] = FMV_GLYPH_SLASH;
-    diag_four(6u, seen->total_frames);
+    return value > most ? most : value;
 }
 
-static void diag_fill_bottom(const fmv_diagnostics *seen)
+static void diag_number(u8 field)
 {
-    const u8 bank = seen->bank > DIAG_MAX_TWO ? DIAG_MAX_TWO : seen->bank;
+    const diag_field *const shown = &diag_fields[field];
 
-    diag_cells[10] = FMV_GLYPH_B;
-    diag_cells[11] = (u8)(bank / FMV_GLYPH_TENS);
-    diag_cells[12] = (u8)(bank % FMV_GLYPH_TENS);
-    diag_cells[13] = FMV_GLYPH_BLANK;
-    diag_cells[14] = FMV_GLYPH_D;
-    diag_four(15u, seen->defers);
-    diag_cells[19] = FMV_GLYPH_BLANK;
+    FMV_ASSERT(field < DIAG_FIELDS);
+    fmv_panel_number(diag_row(field), diag_at[field], diag_values[field], shown->digits);
 }
 
-static void diag_upload(u8 tile)
+static void diag_label(u8 field)
 {
-    FMV_ASSERT(tile < DIAG_TILES);
-    FMV_ASSERT(tile * 2u + 1u < DIAG_ROWS * DIAG_ROW_CELLS);
+    const u8 column = (field % DIAG_SIDES) == 0u ? FMV_DIAG_LEFT : FMV_DIAG_RIGHT;
+    const diag_field *const shown = &diag_fields[field];
 
-    fmv_glyph_text(diag_tile, diag_cells[tile * 2u], diag_cells[tile * 2u + 1u]);
-    fmv_glyph_upload(diag_tiles[tile], diag_tile);
+    FMV_ASSERT(field < DIAG_FIELDS);
+    diag_at[field] = (u8)(fmv_panel_text(diag_row(field), column, shown->label) + 1u);
 }
 
-static void diag_place(void)
+static void diag_facts(const fmv_movie *movie)
 {
-    u8 ys[DIAG_TILES + 1u];
-    u8 xn[DIAG_TILES * 2u];
-    u8 sprite;
-    u8 column = 0u;
-    u8 y = DIAG_TOP_Y;
+    const fmv_facts *const facts = &movie->facts;
 
-    for (sprite = 0u; sprite < DIAG_TILES; sprite++) {
-        ys[sprite] = y;
-        xn[sprite * 2u] = (u8)(DIAG_X + column * DIAG_SPRITE_PIXELS);
-        xn[sprite * 2u + 1u] = diag_tiles[sprite];
-        column++;
-        if (column == DIAG_ROW_TILES) {
-            column = 0u;
-            y = (u8)(y + DIAG_ROW_PITCH);
-        }
-    }
-    ys[DIAG_TILES] = DIAG_SPRITE_END;
-    fmv_vdp_write(DIAG_SAT_XN, FMV_VDP_VRAM_WRITE, xn, (u8)sizeof xn);
-    fmv_vdp_write(DIAG_SAT_Y, FMV_VDP_VRAM_WRITE, ys, (u8)sizeof ys);
+    diag_values[0] = facts->width;
+    diag_values[1] = facts->height;
+    diag_values[2] = facts->fps;
+    diag_values[3] = facts->slot;
+    diag_values[4] = facts->reuse;
+    diag_values[5] = facts->noise;
+    diag_values[6] = movie->key_count;
+    diag_values[7] = facts->rom;
+    diag_values[8] = facts->audio_hz;
+    diag_values[9] = facts->tiles;
+    diag_values[11] = diag_capped(movie->frames, DIAG_FOUR_NINES);
 }
 
-static void diag_run(u8 step, const fmv_diagnostics *seen)
+static u16 diag_live(u8 field)
 {
-    FMV_ASSERT(step < DIAG_STEP_DONE);
-    FMV_ASSERT(seen != 0);
-
-    switch (step) {
-    case DIAG_STEP_INKS:
-        fmv_osd_inks();
-        break;
-    case DIAG_STEP_TOP:
-        diag_fill_top(seen);
-        break;
-    case DIAG_STEP_BOTTOM:
-        diag_fill_bottom(seen);
-        break;
-    case DIAG_STEP_PLACE:
-        diag_place();
-        break;
+    switch (field) {
+    case 10u:
+        return diag_capped(fmv_frame(), DIAG_FOUR_NINES);
+    case 12u:
+        return (u16)(fmv_point() + 1u);
+    case 13u:
+        return fmv_bank();
+    case 14u:
+        return diag_capped(fmv_last_fields(), DIAG_TWO_NINES);
+    case 15u:
+        return diag_capped(fmv_peak_fields(), DIAG_TWO_NINES);
+    case 16u:
+        return diag_capped(fmv_defers(), DIAG_FOUR_NINES);
+    case 17u:
+        return diag_lines == DIAG_NO_LINES ? diag_values[field] : diag_lines;
     default:
-        diag_upload((u8)(step - DIAG_STEP_TILE));
-        break;
+        return diag_values[field];
     }
 }
 
-static u8 diag_lines(u8 step)
+void fmv_diag_compose(const fmv_movie *movie)
 {
-    switch (step) {
-    case DIAG_STEP_INKS:
-        return DIAG_INK_LINES;
-    case DIAG_STEP_TOP:
-        return DIAG_TOP_LINES;
-    case DIAG_STEP_BOTTOM:
-        return DIAG_BOTTOM_LINES;
-    case DIAG_STEP_PLACE:
-        return DIAG_PLACE_LINES;
-    default:
-        return DIAG_TILE_LINES;
+    u8 index;
+
+    static_assert(DIAG_FIXED < DIAG_FIELDS, "some fields move while the film plays");
+    for (index = 0u; index < FMV_PANEL_DIAG_ROWS; index++) {
+        fmv_panel_fill((u8)(FMV_PANEL_FIRST_DIAG + index), FMV_GLYPH_PANEL);
+    }
+    diag_facts(movie);
+    for (index = 0u; index < DIAG_FIELDS; index++) {
+        diag_label(index);
+        diag_number(index);
     }
 }
 
-void fmv_diag_open(void)
+void fmv_diag_show(bool shown)
 {
-    diag_next = DIAG_STEP_INKS;
-}
+    u8 row;
 
-void fmv_diag_work(const fmv_diagnostics *seen)
-{
-    u8 count;
-
-    FMV_ASSERT(seen != 0);
-    FMV_ASSERT(diag_next <= DIAG_STEP_DONE);
-    for (count = 0u; count < DIAG_STEP_DONE && diag_next < DIAG_STEP_DONE; count++) {
-        if (fmv_budget_lines() < diag_lines(diag_next)) {
-            return;
-        }
-        diag_run(diag_next, seen);
-        diag_next++;
+    for (row = 0u; row < FMV_PANEL_DIAG_ROWS; row++) {
+        fmv_panel_show((u8)(FMV_PANEL_FIRST_DIAG + row), shown);
     }
 }
 
-void fmv_diag_show(const fmv_diagnostics *seen)
+void fmv_diag_spare(u8 lines)
 {
-    u8 step;
-
-    for (step = DIAG_STEP_INKS; step < DIAG_STEP_DONE; step++) {
-        diag_run(step, seen);
+    if (lines < diag_lines) {
+        diag_lines = lines;
     }
-    diag_next = DIAG_STEP_DONE;
 }
 
-void fmv_diag_hide(void)
+void fmv_diag_refresh(u8 field)
 {
-    static const u8 end[1] = {DIAG_SPRITE_END};
+    const u8 at = (u8)(DIAG_FIXED + field);
 
-    diag_next = DIAG_STEP_DONE;
-    fmv_vdp_write(DIAG_SAT_Y, FMV_VDP_VRAM_WRITE, end, (u8)sizeof end);
+    FMV_ASSERT(field < FMV_DIAG_LIVE);
+    diag_values[at] = diag_live(at);
+    diag_number(at);
+    if (at == DIAG_FIELDS - 1u) {
+        diag_lines = DIAG_NO_LINES;
+    }
 }

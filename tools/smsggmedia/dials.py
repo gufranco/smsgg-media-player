@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import argparse
 import logging
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from typing import Final
 
-from fmvcore import ffmpeg
+from fmvcore import ffmpeg, memory
 from fmvcore.arguments import AUTO
 
 from smsggmedia import bake, limits, pacing, rate, stream, tune
@@ -13,6 +13,21 @@ from smsggmedia import bake, limits, pacing, rate, stream, tune
 LOG: Final = logging.getLogger(__name__)
 
 RATE_SEARCH_DENOISE: Final = 2.0
+SEARCH_VERSION: Final = 1
+SETTINGS: Final = "settings"
+REMEMBERED: Final = (
+    "start",
+    "fps",
+    "denoise",
+    "reuse",
+    "dither",
+    "scaler",
+    "budget",
+    "cap",
+    "upload_ceiling",
+    "max_banks",
+    "menu",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,15 +116,20 @@ def has_sound(args: argparse.Namespace) -> bool:
 
 
 def film_pace(args: argparse.Namespace) -> pacing.Pace | None:
-    pace: pacing.Pace = args.pace
-    return pace if has_sound(args) else None
+    if not has_sound(args):
+        return None
+    pace: pacing.Pace = args.pace.on(args.target.timing)
+    return pace.with_menu() if args.menu else pace
 
 
-def settle_dials(args: argparse.Namespace, *, geometry: bake.Geometry, wanted: float) -> Dials:
-    footage = tune.Footage(
+def footage_of(args: argparse.Namespace, *, wanted: float) -> tune.Footage:
+    return tune.Footage(
         args.source, start=args.start, duration=wanted, scaler=args.scaler, traits=args.traits
     )
-    settings = tune.EncodeSettings(
+
+
+def settings_of(args: argparse.Namespace, *, geometry: bake.Geometry) -> tune.EncodeSettings:
+    return tune.EncodeSettings(
         geometry,
         budget=args.budget,
         cap=args.cap,
@@ -120,12 +140,54 @@ def settle_dials(args: argparse.Namespace, *, geometry: bake.Geometry, wanted: f
         menu=args.menu,
         pace=film_pace(args),
     )
+
+
+def sound_bytes(settings: tune.EncodeSettings) -> float:
+    if settings.pace is None:
+        return 0.0
+    return settings.pace.field_bytes * settings.system.timing.field_hz
+
+
+def settle_dials(args: argparse.Namespace, *, geometry: bake.Geometry, wanted: float) -> Dials:
+    if args.cache is None:
+        return measure_dials(args, geometry=geometry, wanted=wanted)
+    store = memory.Memory(args.cache, SEARCH_VERSION)
+    params = _asked(args, geometry=geometry, wanted=wanted)
+    key = store.key_for(args.source, params)
+    known = store.recall(key).get(SETTINGS)
+    if isinstance(known, dict):
+        LOG.info(f"settings remembered in {args.cache}")
+        return Dials(**known)
+    settled = measure_dials(args, geometry=geometry, wanted=wanted)
+    store.describe(key, source=args.source, params=params)
+    store.remember(key, {SETTINGS: asdict(settled)})
+    return settled
+
+
+def _asked(
+    args: argparse.Namespace, *, geometry: bake.Geometry, wanted: float
+) -> dict[str, object]:
+    chosen = {name: getattr(args, name) for name in REMEMBERED}
+    pace = film_pace(args)
+    return {
+        **chosen,
+        "seconds": wanted,
+        "geometry": asdict(geometry),
+        "target": args.target.name,
+        "region": args.target.timing.name,
+        "sample_lines": None if pace is None else pace.lines,
+    }
+
+
+def measure_dials(args: argparse.Namespace, *, geometry: bake.Geometry, wanted: float) -> Dials:
+    footage = footage_of(args, wanted=wanted)
+    settings = settings_of(args, geometry=geometry)
     rate_denoise = RATE_SEARCH_DENOISE if args.denoise == AUTO else float(args.denoise)
     fps = resolve_rate(args.fps, footage, settings, denoise=rate_denoise)
     room = room_per_frame(
         max_banks=args.max_banks,
         frame_count=wanted * fps,
-        fields=rate.fields_for(fps),
+        fields=rate.fields_for(fps, timing=args.target.timing),
         pace=settings.pace,
     )
     denoise = resolve_denoise(args.denoise, footage, settings, fps=fps, max_per_frame=room)

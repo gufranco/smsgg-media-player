@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from fmvcore import video
 
-from smsggmedia import bake, preview, stream
+from smsggmedia import bake, preview, region, stream
 
 GEOMETRY = bake.Geometry(columns=32, rows=24, top_row=0)
 LATTICE_COLOURS = ((170, 85, 0), (0, 85, 255), (255, 255, 255))
@@ -145,11 +145,11 @@ class TestPreviewVideo:
         fields = preview.field_count(blob)
 
         # Act
-        preview.write_video(path, blob=blob, geometry=GEOMETRY)
+        preview.write_video(path, blob=blob, geometry=GEOMETRY, rate=region.NTSC.field_rate)
 
         # Assert
         factor = video.enlargement(
-            video.Picture(width=GEOMETRY.width, height=GEOMETRY.height, rate=preview.FIELD_RATE)
+            video.Picture(width=GEOMETRY.width, height=GEOMETRY.height, rate=region.NTSC.field_rate)
         )
         assert video_shape(path) == (GEOMETRY.width * factor, GEOMETRY.height * factor, fields)
 
@@ -161,27 +161,7 @@ class TestPreviewVideo:
         fields = preview.field_count(blob)
 
         # Act
-        preview.write_video(path, blob=blob, geometry=GEOMETRY)
+        preview.write_video(path, blob=blob, geometry=GEOMETRY, rate=region.NTSC.field_rate)
 
         # Assert
         assert video_shape(path) == (GEOMETRY.width, GEOMETRY.height, fields)
-
-    def test_a_video_suffix_chooses_the_video(self):
-        # Arrange
-        path = Path("out.mp4")
-
-        # Act
-        wanted = preview.wants_video(path)
-
-        # Assert
-        assert wanted is True
-
-    def test_an_image_suffix_chooses_the_sheet(self):
-        # Arrange
-        path = Path("out.png")
-
-        # Act
-        wanted = preview.wants_video(path)
-
-        # Assert
-        assert wanted is False

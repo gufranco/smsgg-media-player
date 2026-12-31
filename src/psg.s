@@ -1,6 +1,7 @@
         .module psg
 
         .globl _fmv_psg_silence
+        .globl _fmv_psg_port
 
         PSG_PORT = 0x7F
         FIRST_TONE = 0x81
@@ -16,6 +17,9 @@
         .endm
 
         .area _CODE
+
+_fmv_psg_port::
+        .db PSG_PORT
 
 _fmv_psg_silence::
         ld  a, #0x9F

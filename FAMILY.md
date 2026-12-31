@@ -68,6 +68,37 @@ the requirement.
   state section names it with the hardware reason. A difference found with no
   such reason is a gap, closed by moving the weaker member onto the stronger
   one.
+- **What must match is written once, and every build checks it.** Owner's
+  instruction, 2026-12-30: `fmvcore/contract.json` in the core holds the
+  controls, the command-line flags with their defaults, the exit codes, the
+  library's functions, results, options and build switches, the parts of the
+  menu and the headings of the README. Each player's `test_contract.py` holds
+  that player to it through `fmvcore.contract`, so a flag, a button or a
+  heading that only one member has fails that member's build. A difference the
+  console forces is declared there, under `forced`, with its reason, and
+  nothing else excuses one. A change to any of these is made in the contract
+  first and in every player in the same task.
+- **Same press, same answer.** A button does the same thing on every console,
+  playing or paused, and a control a console lacks is given the closest one it
+  has. Every button works while the film is paused, and a jump plays on from
+  the point it lands on. The menu goes three seconds after the last press,
+  paused or not. A film that ends starts again, and one that was stopped plays
+  again from the beginning.
+- **A failure is one sentence and a code.** A baker that cannot do what it was
+  asked says what is wrong and what to change on one line, on the error
+  stream, and exits with the family's code for it. A traceback reaching the
+  person is a defect. Progress goes to the error stream, the summary to the
+  output, and figures for a program to a file named with `--report`.
+- **Every flag reaches the cartridge.** A flag that sets where or how
+  something is built is honoured by every step after it, the ROM build
+  included, and a test builds with it set to something other than its default.
+- **Subtitles are never cut and never covered.** A subtitle too long for two
+  lines is shown in parts, the letters are the same on every console, and the
+  menu never lies over them.
+- **A film inside a game takes one call.** Every player's bundle has the same
+  `fmv_play` with the same defaults, the same calls under it, and the sound and
+  the menu as build switches. An example game built from a bundle is played by
+  a test, not only compiled.
 - **The picture fills the screen.** A source of any shape is scaled until it
   covers the console's raster and then cropped, so a wide film loses its sides.
   The crop follows the shape a television shows, pixel shape included: a
@@ -105,8 +136,8 @@ the requirement.
 - **A menu in the style of a media player.** Before and during playback the
   viewer has play and pause, seek backward and forward, restart and stop, a
   position bar with elapsed and total time, and sound on and off where there
-  is sound. The controls show on input and get out of the picture's way while
-  it plays.
+  is sound. The controls show on input and get out of the picture's way three
+  seconds later.
 - **One menu, as alike as the consoles allow, in function and in look.**
   Owner's instruction, 2026-10-17: every player's menu is the Neo Geo's,
   reproduced as closely as each console can draw it. The same controls do the
@@ -115,9 +146,10 @@ the requirement.
   under it the state icon, then the speed where the console can play faster,
   then MUTE when sound is off, then the elapsed and total time. A console that
   cannot draw a part at the Neo Geo's size draws it smaller in the same place,
-  never differently, and its state section names the limit, such as the
-  Master System's eight sprites a line, with its figure and source. A change
-  to one player's menu is made in every player in the same task.
+  never differently, and its state section names the limit, such as the Game
+  Gear's 20 columns, with its figure and source. A change to one player's menu
+  is made in every player in the same task, and the menus are rendered side by
+  side before it is done.
 - **A menu that costs the picture is off by default.** Owner's instruction,
   2026-10-17: where drawing the menu takes something from the film, as the
   Master System and Game Gear menu takes 4 of the film's 32 colours, the
@@ -137,9 +169,12 @@ the requirement.
    to the player whatever the hardware does not force.
 5. Build in a pinned Docker image, with the same Makefile targets, hooks, CI
    and release as the other players.
-6. Meet every requirement in "What every player does", or list each gap in the
+6. Add the console to `fmvcore/contract.json`, and hold the player to it with
+   a `test_contract.py` from the first build, before the player has flags,
+   buttons or a README of its own.
+7. Meet every requirement in "What every player does", or list each gap in the
    state section.
-7. Add the repository to the member table in every member in the same task.
+8. Add the repository to the member table in every member in the same task.
 
 ## The authority ladder
 
@@ -180,6 +215,7 @@ other player.
 | Capture comparison against the source | The cartridge layout and its packaging |
 | Search windows, scoring and ties | What the search tunes, while the two still differ |
 | The cheapest-path write-timing walk, with a reader per instruction set | The listing that walk reads, and the floors it holds |
+| The contract the players are held to, and its checker | The controls, menu and commands that contract describes |
 | Seeded test fakes, the required-tool marker, the golden-test shape | The hardware gates that run the player's own code |
 
 When both players have a module, the better-tested and better-guarded one moves
@@ -265,6 +301,15 @@ That choice has a price, paid deliberately:
 
 - **Every requirement the owner states is written into this file in the same
   task**, in every member, so no member has to be told twice.
+- **A difference is looked for, never waited for.** A change to what a viewer,
+  a person at the command line or a game sees is compared with every other
+  member before it lands: the menu on screen, the summary, the errors, the
+  bundle guide and the README's tables. Whatever the contract does not check
+  yet and a member could get wrong is added to the contract in the same task.
+- **The documents change with the code, in every language.** The README, its
+  three translations, the bundle guide and `AGENTS.md` describe the build they
+  sit beside. A change that makes a sentence in one of them false corrects it,
+  in all four languages, in the same commit.
 - **No member is a port of another.** Every repository is a member of one
   family of tools, and the text says so. Never describe one as a port, fork,
   translation or derivative of another, in any language, and never tell
@@ -365,31 +410,35 @@ in as the film plays, and the binding constraint is the bytes the console
 accepts in a field rather than the size of a cartridge. It decodes, scores,
 verifies films and measures captures through `fmv-core-python`.
 
-Gaps against "What every player does" (as of 2026-11-02):
+Gaps against "What every player does" (as of 2026-12-30):
 
-- Every file is at 100% of statements and branches, with no exclusion, and
-  CI enforces 100%. Many tests drive one function rather than a bake or the
-  built ROM, so the end-to-end bar of the 2026-10-17 requirement is open.
-- The Game Gear cartridge, `--target gg`, has not run on a Game Gear in its
-  own mode.
+- Many tests drive one function rather than a bake or the built ROM, so the
+  end-to-end bar of the 2026-10-17 requirement is open. The player's side is
+  closed: both cartridges and the example game are played, button by button,
+  on a simulated console.
+- The sampled sound, the menu in the name table, the controls and `--region
+  pal` have not run on a console, and the Game Gear cartridge, `--target gg`,
+  has not run on a Game Gear in its own mode.
 
-Differences the hardware forces:
+Differences the hardware forces, beyond the ones `fmvcore/contract.json`
+declares:
 
-- The menu is the Neo Geo's panel at 64 by 40 pixels rather than across the
-  screen. The Master System and the Game Gear have no text layer, so the panel
-  is sprites, and the VDP draws at most eight sprites on a line (MacDonald's
-  VDP document), which is 64 pixels. Its text uses 3 by 5 glyphs two to a
-  tile, and the clock shows one minute digit below ten minutes. There is no
-  speed, because fast forward is not possible here. Its four colours are the
-  last four of the sprite palette, kept out of the film, so a frame has 28
-  colours rather than 32. For that reason the menu and the diagnostics are
-  drawn only in a cartridge baked with `--menu`, which warns about the cost;
-  by default the film keeps all 32 colours and nothing is drawn over it.
-- Subtitles are burned into the picture, so they cannot be switched off. The
-  Master System has no text layer to draw them on separately.
-- Fast forward and rewind are not possible: moving one frame already takes up
-  to 54,000 of a field's 59,736 T-states. Left and Right jump between seek
-  points instead.
-- Down toggles the diagnostics, where the Neo Geo uses Select: the pad has two
-  buttons and no Select, and burned subtitles leave Down free.
-- Pause is the console's Pause button, an NMI, or Start on a Game Gear.
+- The Master System and the Game Gear have no text layer. The menu and the
+  diagnostics are written into the film's own name tables, and the picture
+  behind them is kept in work RAM and put back when they go. The menu's four
+  colours are the last four of the second palette, kept out of the film, so a
+  frame has 28 colours rather than 32. For that reason both are drawn only in a
+  cartridge baked with `--menu`, which warns about the cost; by default the
+  film keeps all 32 colours and nothing is drawn over it.
+- The menu is five rows of 8-pixel cells across the whole screen, 32 columns on
+  the Master System and 20 on the Game Gear, whose panel shows no more. It has
+  no speed, because no speed but normal is possible here.
+- Subtitles are burned into the picture, so they cannot be switched off. In a
+  film baked with `--menu` they sit above the menu.
+- Travelling fast goes from seek point to seek point: moving one frame already
+  takes up to 54,000 of a field's 59,736 T-states, so the replay cannot move
+  two in a field.
+- A jump shows about a quarter of a second of black: the point's whole picture
+  has to be loaded into video memory before it can be shown.
+- `--region` exists because a Master System was sold with two field rates. The
+  Neo Geo draws one everywhere.

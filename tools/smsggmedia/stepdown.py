@@ -25,9 +25,10 @@ def rungs(settled_fps: float, *, sound: bool) -> list[Rung]:
 
 
 def describe(rung: Rung, *, pace: pacing.Pace | None, banks: int) -> str:
-    sounds = {None: " without sound", pacing.HALF: f" with {pacing.HALF.nominal_hz:.0f} Hz sound"}
+    sound = "" if pace is None or not pace.slow else f" with {pace.nominal_hz:.0f} Hz sound"
+    said = " without sound" if pace is None else sound
     room = f"{banks} bank" if banks == 1 else f"{banks} banks"
-    return f"stepped down to {rung.fps:g} fps{sounds.get(pace, '')} to fit {room}"
+    return f"stepped down to {rung.fps:g} fps{said} to fit {room}"
 
 
 def search[Result](

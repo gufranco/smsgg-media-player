@@ -37,11 +37,13 @@ def bake_only_argv(clip: Path, folder: Path) -> list[str]:
         "6",
         "--cap",
         "60",
-        "--assets",
-        str(folder / "assets"),
-        "--generated",
-        str(folder / "generated"),
+        "--build-dir",
+        str(folder),
         "--report",
         str(folder / "report.json"),
         "--bake-only",
     ]
+
+
+def film_in(folder: Path, system: str = "sms") -> Path:
+    return folder / "film" / system / "assets" / "movie.bin"

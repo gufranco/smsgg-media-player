@@ -3,16 +3,27 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import filmz80
 import pytest
+from fmvcore import contract
+from fmvcore.exits import Exit
 
-from smsggmedia import console
+from smsggmedia import bundle, console, flags
 
 ROOT = Path(__file__).resolve().parents[2]
 SCREEN_HEADER = ROOT / "include" / "fmv" / "screen.h"
+PUBLIC_HEADER = ROOT / "include" / "fmv" / "fmv.h"
 TARGET_HEADERS = (ROOT / "src" / "gg" / "fmv_target.h", ROOT / "src" / "sms" / "fmv_target.h")
 PSG_SOURCE = ROOT / "src" / "psg.s"
 MAIN_SOURCE = ROOT / "src" / "main.c"
+LIBRARY_SOURCE = ROOT / "src" / "fmv.c"
+PLAY_SOURCES = (ROOT / "src" / "play.c", ROOT / "src" / "watch.c")
 SCREEN_SOURCE = ROOT / "src" / "screen.c"
+
+PLAYER = "smsgg"
+README = ROOT / "README.md"
+FRAGMENT = bundle.TEMPLATES / "fmv.mk"
+PARTS = {"_": "edge", "O": "bar", ":": "text"}
 
 PSG_ATTENUATE_ALL = ("#0x9F", "#0xBF", "#0xDF", "#0xFF")
 
@@ -24,6 +35,20 @@ def define(name: str, *, header: Path = SCREEN_HEADER) -> int:
         msg = f"{name} is not defined in {header.name}"
         raise AssertionError(msg)
     return int(found.group(1), 0)
+
+
+def function(text: str, name: str) -> str:
+    found = re.search(
+        rf"^\w[\w ]* {name}\([^)]*\)\n\{{\n(.*?)\n\}}", text, re.MULTILINE | re.DOTALL
+    )
+    if found is None:
+        msg = f"{name} has no body here"
+        raise AssertionError(msg)
+    return found.group(1)
+
+
+def part(row: str) -> str:
+    return next((name for mark, name in PARTS.items() if mark in row), "panel")
 
 
 def screen(name: str) -> int:
@@ -74,18 +99,27 @@ class TestTheSoundChipIsSilent:
         # Assert
         assert -1 < rest.index("fmv_psg_silence();") < rest.index("fmv_screen_reset();")
 
-    def test_the_player_rests_at_boot_and_after_every_film(self):
+    @pytest.mark.parametrize("name", ["fmv_open", "fmv_close"])
+    def test_opening_and_closing_a_film_put_the_console_at_rest(self, name):
         # Arrange
-        text = MAIN_SOURCE.read_text()
+        text = LIBRARY_SOURCE.read_text()
 
         # Act
-        player = text[text.index("void main(void)") :]
+        body = function(text, name)
 
         # Assert
-        assert player.count("fmv_screen_rest();") == 2
-        assert player.index("fmv_screen_rest();", player.index("play_once();")) < player.index(
-            "fmv_screen_fault();"
-        )
+        assert body.count("fmv_screen_rest();") == 1
+
+    @pytest.mark.parametrize("source", PLAY_SOURCES, ids=["play", "watch"])
+    def test_every_way_of_playing_closes_the_film_last(self, source):
+        # Arrange
+        text = source.read_text()
+
+        # Act
+        body = function(text, "fmv_play_bare" if source.stem == "play" else "fmv_watch")
+
+        # Assert
+        assert body.split()[-3:] == ["fmv_close();", "return", "result;"]
 
     def test_nothing_enables_the_line_interrupt(self):
         # Arrange
@@ -289,16 +323,13 @@ class TestScreenResetDoesTheWork:
 class TestTheEndOfAFilm:
     def test_the_hold_is_counted_wide_enough_for_any_rate(self):
         # Arrange
-        text = MAIN_SOURCE.read_text()
+        text = LIBRARY_SOURCE.read_text() + PUBLIC_HEADER.read_text()
 
         # Act
-        counter = re.search(
-            r"(\w+) field;\n\n    for \(field = 0u; field < \((\w+)\)MOVIE_HOLD_FIELDS", text
-        )
+        widths = re.findall(r"(u\d+) (?:held|hold)_fields;", text)
 
         # Assert
-        assert counter is not None
-        assert (counter.group(1), counter.group(2)) == ("u16", "u16")
+        assert widths == ["u16", "u16"]
 
     def test_a_fault_turns_the_screen_red_rather_than_black(self):
         # Arrange
@@ -330,40 +361,101 @@ class TestTheEndOfAFilm:
         text = MAIN_SOURCE.read_text()
 
         # Act
-        guarded = "if (outcome == FMV_OUTCOME_FAULT) {\n            fmv_screen_fault();" in text
+        stops = "== FMV_CORRUPT) {\n            stop_on_fault();" in text
 
         # Assert
-        assert guarded is True
+        assert stops is True
+        assert function(text, "stop_on_fault").split()[0] == "fmv_screen_fault();"
 
 
-class TestTheMenuSwitchInThePlayer:
-    def test_the_player_reads_the_switch_from_the_header_at_run_time(self):
+class TestTheFamilyContract:
+    def test_the_cartridge_command_takes_the_shared_flags(self):
         # Arrange
-        text = MAIN_SOURCE.read_text()
+        parser = flags.build_parser()
 
         # Act
-        declared = "static const volatile u8 movie_menu = MOVIE_MENU;" in text
+        apart = contract.flags(PLAYER, parser)
 
         # Assert
-        assert declared is True
+        assert apart == []
 
-    def test_every_overlay_entry_point_in_main_checks_it(self):
+    def test_the_commands_end_with_the_shared_exit_codes(self):
         # Arrange
-        text = MAIN_SOURCE.read_text()
+        codes = Exit
 
         # Act
-        guarded = [
-            name
-            for name in (
-                "open_overlays",
-                "toggle_diagnostics",
-                "show_paused",
-                "apply_overlay",
-                "draw_overlays",
-            )
-            if "if (!menu_on()) {\n        return;\n    }"
-            in text[text.index(f"static void {name}(") :].split("\n}\n", 1)[0]
-        ]
+        apart = contract.exits(PLAYER, codes)
 
         # Assert
-        assert len(guarded) == 5
+        assert apart == []
+
+    def test_a_film_ends_with_the_shared_results(self):
+        # Arrange
+        header = PUBLIC_HEADER.read_text()
+
+        # Act
+        apart = contract.results(PLAYER, header)
+
+        # Assert
+        assert apart == []
+
+    def test_the_library_offers_the_shared_functions(self):
+        # Arrange
+        header = PUBLIC_HEADER.read_text()
+
+        # Act
+        apart = contract.functions(PLAYER, header)
+
+        # Assert
+        assert apart == []
+
+    def test_the_library_takes_the_shared_options(self):
+        # Arrange
+        header = PUBLIC_HEADER.read_text()
+
+        # Act
+        apart = contract.options(PLAYER, header)
+
+        # Assert
+        assert apart == []
+
+    def test_a_games_build_has_the_shared_switches(self):
+        # Arrange
+        fragment = FRAGMENT.read_text()
+
+        # Act
+        apart = contract.switches(PLAYER, fragment)
+
+        # Assert
+        assert apart == []
+
+    def test_the_readme_lists_the_shared_controls(self):
+        # Arrange
+        readme = README.read_text()
+
+        # Act
+        apart = contract.controls(PLAYER, readme)
+
+        # Assert
+        assert apart == []
+
+    def test_the_readme_has_the_shared_sections_in_order(self):
+        # Arrange
+        readme = README.read_text()
+
+        # Act
+        apart = contract.headings(PLAYER, readme)
+
+        # Assert
+        assert apart == []
+
+    @pytest.mark.parametrize("system", filmz80.SYSTEMS)
+    def test_the_menu_draws_the_shared_parts_in_order(self, system):
+        # Arrange
+        shown = filmz80.opened(system).menu()
+
+        # Act
+        apart = contract.menu(PLAYER, [part(row) for row in shown])
+
+        # Assert
+        assert apart == []

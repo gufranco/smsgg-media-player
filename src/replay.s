@@ -22,6 +22,9 @@
         REST_POLLS = 10
         REST_SLOW_POLLS = 22
         SLOW_BIT = 2
+        NAME_KIND = 0x0E
+        HELD_PAGE = 0xD6
+        HELD_OFFSET = 0xA0
         .include "target.inc"
 
         .macro VRAM_ADDRESS
@@ -83,6 +86,8 @@ mvloop:
         jp  z, mvslow
         cp  a, #CLOSE_KIND
         jp  z, mvclose
+        cp  a, #NAME_KIND
+        jp  z, mvname
         cp  a, #0xFF
         jp  z, mvbank
         cp  a, #REST_KIND
@@ -128,6 +133,42 @@ mvskip:
         inc hl
         inc hl
         add hl, bc
+        jp  mvloop
+
+mvname:
+        inc hl
+        ld  c, (hl)
+        ld  b, #HELD_PAGE
+        ld  a, (bc)
+        or  a, a
+        jr  nz, mvheld
+        VRAM_ADDRESS
+        ld  b, (hl)
+        inc hl
+        ld  c, #0xBE
+mvnamed:
+        outi
+        nop
+        jp  nz, mvnamed
+        jp  mvloop
+
+mvheld:
+        push de
+        inc hl
+        ld  e, (hl)
+        inc hl
+        ld  a, (hl)
+        inc hl
+        add a, #HELD_OFFSET
+        ld  d, a
+        ld  b, #0x00
+        ld  c, (hl)
+        inc hl
+mvheldcopy:
+        ldi
+        nop
+        jp  pe, mvheldcopy
+        pop de
         jp  mvloop
 
 mvvoiced:

@@ -4,9 +4,11 @@ import itertools
 
 import numpy as np
 import pytest
+from filmcases import VERSION
+from filmcases import film as movie
 from fmvcore.testing import SEED
 
-from smsggmedia import bake, bakereport, cartridge, output, replay, schedule, stream
+from smsggmedia import bake, bakereport, delivery, output, replay, schedule, stream
 
 GEOMETRY = bake.Geometry(columns=8, rows=6, top_row=0)
 FPS = 10.0
@@ -128,7 +130,7 @@ class TestSeekPoints:
         )
 
         # Act
-        points = cartridge.seek_points(result, packed)
+        points = delivery.seek_points(result, packed)
 
         # Assert
         assert [(p.bank, p.offset, p.frame) for p in points] == [
@@ -151,7 +153,7 @@ class TestSeekPoints:
         )
 
         # Act
-        points = cartridge.seek_points(result, packed)
+        points = delivery.seek_points(result, packed)
 
         # Assert
         assert points[0].field == 0
@@ -188,19 +190,13 @@ class TestHeader:
 
         # Act
         output.write_header(
-            path,
-            banks=3,
-            frame_count=80,
-            field_count=600,
-            hold_fields=6,
-            first_bank_symbol="b",
-            keys=keys,
+            path, movie(banks=3, frames=80, fields=600, hold_fields=6, keys=keys), version=VERSION
         )
 
         # Assert
         text = path.read_text()
         assert "#define MOVIE_KEYS 2u" in text
-        assert "{b + 2u, 0x0123u, 40u, 300ul}" in text
+        assert "{movie_bin_PART0_bank + 2u, 0x0123u, 40u, 300ul}" in text
 
     def test_a_film_with_no_seek_point_is_refused(self, tmp_path):
         # Arrange
@@ -209,13 +205,7 @@ class TestHeader:
         # Act
         with pytest.raises(ValueError) as refused:
             output.write_header(
-                path,
-                banks=1,
-                frame_count=1,
-                field_count=1,
-                hold_fields=6,
-                first_bank_symbol="b",
-                keys=(),
+                path, movie(banks=1, frames=1, fields=1, hold_fields=6, keys=()), version=VERSION
             )
 
         # Assert
@@ -229,12 +219,8 @@ class TestHeader:
         with pytest.raises(ValueError) as refused:
             output.write_header(
                 tmp_path / "movie.h",
-                banks=1,
-                frame_count=300,
-                field_count=300,
-                hold_fields=6,
-                first_bank_symbol="b",
-                keys=keys,
+                movie(banks=1, frames=300, fields=300, hold_fields=6, keys=keys),
+                version=VERSION,
             )
 
         # Assert
@@ -251,12 +237,8 @@ class TestHeader:
         with pytest.raises(ValueError) as refused:
             output.write_header(
                 tmp_path / "movie.h",
-                banks=1,
-                frame_count=1,
-                field_count=1,
-                hold_fields=6,
-                first_bank_symbol="b",
-                keys=keys,
+                movie(banks=1, frames=1, fields=1, hold_fields=6, keys=keys),
+                version=VERSION,
             )
 
         # Assert

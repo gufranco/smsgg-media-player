@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from smsggmedia import clips, dials, flags, rate, tune
+from smsggmedia import clips, dials, flags, pacing, rate, tune
 
 SMALL = tune.bake.Geometry(columns=8, rows=6, top_row=0)
 FULL = tune.bake.Geometry(columns=32, rows=24, top_row=0)
@@ -47,7 +47,7 @@ def noise(tmp_path_factory) -> Path:
 
 
 def parsed(source, *extra: str):
-    return flags.build_parser().parse_args([str(source), *FAST, *extra])
+    return flags.settle(flags.build_parser().parse_args([str(source), *FAST, *extra]))
 
 
 @needs_ffmpeg
@@ -87,6 +87,36 @@ class TestSettle:
         assert settled.reuse in tune.DEFAULT_REUSE_CANDIDATES
         assert "denoise auto" in caplog.text
         assert "reuse auto" in caplog.text
+
+
+@needs_ffmpeg
+class TestRememberedSettings:
+    def test_the_same_film_and_window_is_measured_once(self, source, tmp_path, caplog):
+        # Arrange
+        caplog.set_level(logging.INFO, logger=dials.LOG.name)
+        cache = tmp_path / "settings.json"
+        args = parsed(source, "--fps", "6", "--reuse", "0.008", "--cache", str(cache))
+        measured = dials.settle_dials(args, geometry=SMALL, wanted=1.0)
+        caplog.clear()
+
+        # Act
+        recalled = dials.settle_dials(args, geometry=SMALL, wanted=1.0)
+
+        # Assert
+        assert (recalled, caplog.messages) == (measured, [f"settings remembered in {cache}"])
+
+    def test_another_question_is_measured_again(self, source, tmp_path, caplog):
+        # Arrange
+        caplog.set_level(logging.INFO, logger=dials.LOG.name)
+        cache = ["--fps", "6", "--reuse", "0.008", "--cache", str(tmp_path / "settings.json")]
+        dials.settle_dials(parsed(source, *cache), geometry=SMALL, wanted=1.0)
+        caplog.clear()
+
+        # Act
+        dials.settle_dials(parsed(source, *cache, "--dither", "0"), geometry=SMALL, wanted=1.0)
+
+        # Assert
+        assert "denoise auto" in caplog.text
 
 
 @needs_ffmpeg
@@ -130,6 +160,19 @@ class TestReuseThatCannotFit:
             True,
             True,
         )
+
+
+class TestTheRoomSoundTakes:
+    @pytest.mark.parametrize(("pace", "banks_a_minute"), [(None, 0), (pacing.FULL, 29)])
+    def test_a_minute_of_sound_fills_what_its_samples_weigh(self, pace, banks_a_minute):
+        # Arrange
+        settings = tune.EncodeSettings(FULL, budget=1800, cap=200, reuse=0.008, pace=pace)
+
+        # Act
+        per_second = dials.sound_bytes(settings)
+
+        # Assert
+        assert per_second * 60 / 16_384 == pytest.approx(banks_a_minute, abs=1)
 
 
 @needs_ffmpeg

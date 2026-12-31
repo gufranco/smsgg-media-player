@@ -18,23 +18,22 @@ def figures(*, sound: bool = True) -> bundle.Figures:
 
 @pytest.fixture
 def film(tmp_path):
-    assets, generated = tmp_path / "assets", tmp_path / "generated"
-    assets.mkdir()
-    generated.mkdir()
+    folder = tmp_path / "film"
+    (folder / "assets").mkdir(parents=True)
     payload = FAKE.binary(length=64)
-    (assets / "movie.bin").write_bytes(payload)
-    (generated / "movie.h").write_text("#define MOVIE_BANKS 5u\n")
-    return assets, generated, payload
+    (folder / "assets" / "movie.bin").write_bytes(payload)
+    (folder / "movie.h").write_text("#define MOVIE_BANKS 5u\n")
+    return folder, payload
 
 
 class TestWrite:
     def test_the_library_headers_film_and_fragment_are_all_copied(self, tmp_path, film):
         # Arrange
-        assets, generated, _ = film
+        folder, _ = film
         target = tmp_path / "bundle"
 
         # Act
-        bundle.write(target=target, assets=assets, generated=generated, figures=figures())
+        bundle.write(target=target, film=folder, figures=figures())
 
         # Assert
         copied = sorted(
@@ -45,6 +44,9 @@ class TestWrite:
                 *(f"src/{name}" for name in bundle.LIBRARY_SOURCES),
                 "src/target.inc",
                 "src/fmv_target.h",
+                "src/pause.c",
+                "src/quiet/psg.s",
+                "src/bare/watch.c",
                 *(f"include/fmv/{name}" for name in bundle.LIBRARY_HEADERS),
                 "movie/movie.h",
                 "movie/assets/movie.bin",
@@ -56,24 +58,23 @@ class TestWrite:
 
     def test_the_film_is_copied_byte_for_byte(self, tmp_path, film):
         # Arrange
-        assets, generated, payload = film
+        folder, payload = film
         target = tmp_path / "bundle"
 
         # Act
-        bundle.write(target=target, assets=assets, generated=generated, figures=figures())
+        bundle.write(target=target, film=folder, figures=figures())
 
         # Assert
         assert (target / "movie" / "assets" / "movie.bin").read_bytes() == payload
 
     def test_the_guide_states_the_films_figures(self, tmp_path, film):
         # Arrange
-        assets, generated, _ = film
+        folder, _ = film
 
         # Act
         guide = bundle.write(
             target=tmp_path / "bundle",
-            assets=assets,
-            generated=generated,
+            film=folder,
             figures=figures(sound=False),
         )
 
@@ -86,41 +87,42 @@ class TestWrite:
 
     def test_a_missing_film_is_refused(self, tmp_path, film):
         # Arrange
-        assets, generated, _ = film
-        (assets / "movie.bin").unlink()
+        folder, _ = film
+        (folder / "assets" / "movie.bin").unlink()
 
         # Act
         with pytest.raises(FileNotFoundError) as refused:
-            bundle.write(
-                target=tmp_path / "bundle", assets=assets, generated=generated, figures=figures()
-            )
+            bundle.write(target=tmp_path / "bundle", film=folder, figures=figures())
 
         # Assert
-        assert str(refused.value) == f"the bundle needs movie.bin, which is not in {assets}"
+        assert (
+            str(refused.value) == f"the bundle needs movie.bin, which is not in {folder / 'assets'}"
+        )
 
 
 class TestTheTarget:
     def test_a_master_system_bundle_names_its_target_for_the_fragment(self, tmp_path, film):
         # Arrange
-        assets, generated, _ = film
+        folder, _ = film
         where = tmp_path / "bundle"
 
         # Act
-        bundle.write(target=where, assets=assets, generated=generated, figures=figures())
+        bundle.write(target=where, film=folder, figures=figures())
 
         # Assert
-        assert (where / bundle.TARGET_MAKEFILE).read_text() == "FMV_TARGET := sms\n"
+        assert (
+            where / bundle.TARGET_MAKEFILE
+        ).read_text() == "FMV_TARGET := sms\nFMV_FIRST_BANK ?= 2\n"
 
     def test_a_game_gear_bundle_carries_the_game_gear_replay_settings(self, tmp_path, film):
         # Arrange
-        assets, generated, _ = film
+        folder, _ = film
         where = tmp_path / "bundle"
 
         # Act
         bundle.write(
             target=where,
-            assets=assets,
-            generated=generated,
+            film=folder,
             figures=figures(),
             system=target.GAME_GEAR,
         )
@@ -128,19 +130,18 @@ class TestTheTarget:
         # Assert
         included = (where / "src" / "target.inc").read_text()
         assert ((where / bundle.TARGET_MAKEFILE).read_text(), "CLOSE_BYTES = 64" in included) == (
-            "FMV_TARGET := gg\n",
+            "FMV_TARGET := gg\nFMV_FIRST_BANK ?= 2\n",
             True,
         )
 
     def test_a_game_gear_guide_names_its_console_and_library(self, tmp_path, film):
         # Arrange
-        assets, generated, _ = film
+        folder, _ = film
 
         # Act
         guide = bundle.write(
             target=tmp_path / "bundle",
-            assets=assets,
-            generated=generated,
+            film=folder,
             figures=figures(),
             system=target.GAME_GEAR,
         )
@@ -153,20 +154,30 @@ class TestTheTarget:
 FMV_INCLUDE = re.compile(r'#include "(fmv/[^"]+)"')
 DECLARED = re.compile(r"^[A-Za-z_][\w \*]*\b(fmv_\w+)\([^;{]*\);$", re.MULTILINE)
 DEFINED = re.compile(r"^_(fmv_\w+)::|^[A-Za-z_][\w \*]*\b(fmv_\w+)\([^;]*\)\s*$", re.MULTILINE)
-MAKE_LIST = re.compile(r"^(FMV_C_SOURCES|FMV_ASM_SOURCES) := (.*)$", re.MULTILINE)
+SOURCE_LIST = re.compile(
+    r"^FMV_(C|ASM)_SOURCES := (.*?) \\\n\s+\$\(if \$\(filter yes,\$\(FMV_MENU\)\),(.*?)\)$",
+    re.MULTILINE,
+)
+SUFFIXES = {"C": ".c", "ASM": ".s"}
+
+
+def built_by(fragment: str) -> list[str]:
+    return sorted(
+        name + SUFFIXES[kind]
+        for kind, always, with_menu in SOURCE_LIST.findall(fragment)
+        for name in f"{always} {with_menu}".split()
+    )
 
 
 class TestSelfContained:
     @pytest.mark.parametrize("system", [target.MASTER_SYSTEM, target.GAME_GEAR])
     def test_every_player_header_the_bundle_includes_is_in_the_bundle(self, tmp_path, film, system):
         # Arrange
-        assets, generated, _ = film
+        folder, _ = film
         where = tmp_path / "bundle"
 
         # Act
-        bundle.write(
-            target=where, assets=assets, generated=generated, figures=figures(), system=system
-        )
+        bundle.write(target=where, film=folder, figures=figures(), system=system)
 
         # Assert
         texts = [path.read_text() for path in where.rglob("*") if path.suffix in {".c", ".h"}]
@@ -175,36 +186,31 @@ class TestSelfContained:
 
     def test_every_function_a_bundled_header_declares_has_a_bundled_body(self, tmp_path, film):
         # Arrange
-        assets, generated, _ = film
+        folder, _ = film
         where = tmp_path / "bundle"
 
         # Act
-        bundle.write(target=where, assets=assets, generated=generated, figures=figures())
+        bundle.write(target=where, film=folder, figures=figures())
 
         # Assert
         headers = [path.read_text() for path in where.rglob("*.h")]
         declared = {name for text in headers for name in DECLARED.findall(text)}
-        sources = [path.read_text() for path in (where / "src").iterdir()]
+        sources = [path.read_text() for path in (where / "src").iterdir() if path.is_file()]
         defined = {label or c for text in sources for label, c in DEFINED.findall(text)}
         assert sorted(declared - defined) == []
 
     def test_the_fragment_builds_every_source_the_bundle_carries(self, tmp_path, film):
         # Arrange
-        assets, generated, _ = film
+        folder, _ = film
         where = tmp_path / "bundle"
 
         # Act
-        bundle.write(target=where, assets=assets, generated=generated, figures=figures())
+        bundle.write(target=where, film=folder, figures=figures())
 
         # Assert
-        lists = dict(MAKE_LIST.findall((where / bundle.MAKEFILE).read_text()))
-        built = sorted(
-            [
-                *(f"{name}.c" for name in lists["FMV_C_SOURCES"].split()),
-                *(f"{name}.s" for name in lists["FMV_ASM_SOURCES"].split()),
-            ]
+        assert built_by((where / bundle.MAKEFILE).read_text()) == sorted(
+            [*bundle.LIBRARY_SOURCES, "pause.c"]
         )
-        assert built == sorted(bundle.LIBRARY_SOURCES)
 
 
 class TestVersion:

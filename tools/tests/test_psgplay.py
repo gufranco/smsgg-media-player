@@ -48,6 +48,18 @@ class TestWhenSamplesPlay:
         # Assert
         assert [sample.at for sample in heard] == [slot.at for slot in woven.slots]
 
+    def test_name_table_entries_ahead_of_the_picture_delay_what_follows(self):
+        # Arrange
+        entries = stream.split_runs([stream.Write(stream.NAMES, 0x3000, bytes(64))])
+        ahead = stream.encode_chunks(entries, budget=1 << 14)[0].removesuffix(END)
+        woven = weave.weave(ahead + picture(200), pace=pacing.FULL)
+
+        # Act
+        heard = psgplay.chunk_samples(woven.data)
+
+        # Assert
+        assert [sample.at for sample in heard] == [slot.at for slot in woven.slots]
+
     def test_a_field_ends_with_no_rest_when_the_film_is_silent(self):
         # Arrange
         chunk = picture(100)

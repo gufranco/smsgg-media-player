@@ -3,18 +3,16 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from fmvcore.exits import Exit
 from fmvcore.testing import seeded
 
-from smsggmedia import cartridge, target
+from smsggmedia import bundle, cartridge
 
 ROOT = Path(__file__).resolve().parents[2]
 FAKE = seeded()
 DOCKER_LOG = "docker.log"
 MEDIA_TOOLS = ("ffmpeg", "ffprobe")
 SYSTEM_PATH = ("/usr/bin", "/bin")
-SMS_ROM = cartridge.rom_for(target.MASTER_SYSTEM)
-MAKE_FAILED = 2
-REFUSED = 2
 
 pytestmark = pytest.mark.ffmpeg
 
@@ -41,6 +39,7 @@ def clip(tmp_path_factory):
 @pytest.fixture
 def checkout(tmp_path, monkeypatch):
     shutil.copyfile(ROOT / "Makefile", tmp_path / "Makefile")
+    monkeypatch.setattr(bundle, "ROOT", tmp_path)
     monkeypatch.chdir(tmp_path)
     return tmp_path
 
@@ -59,6 +58,11 @@ def fake_docker(monkeypatch: pytest.MonkeyPatch, directory: Path, *, status: int
     return log
 
 
+@pytest.fixture
+def docker(checkout, monkeypatch) -> Path:
+    return fake_docker(monkeypatch, checkout)
+
+
 def baking(clip: Path, directory: Path, *extra: str) -> list[str]:
     return [
         str(clip),
@@ -72,33 +76,52 @@ def baking(clip: Path, directory: Path, *extra: str) -> list[str]:
         "6",
         "--cap",
         "60",
-        "--assets",
-        str(directory / "assets"),
-        "--generated",
-        str(directory / "generated"),
+        "--build-dir",
+        str(directory / "out"),
         "--report",
         str(directory / "report.json"),
         *extra,
     ]
 
 
+def built(directory: Path, *, extension: str) -> bytes:
+    rom = directory / "build" / f"smsggmedia{extension}"
+    rom.parent.mkdir(parents=True)
+    rom.write_bytes(FAKE.binary(length=FAKE.random_int(1, 64)))
+    return rom.read_bytes()
+
+
 class TestTheRomBuild:
-    def test_a_good_bake_is_built_through_make_rom(self, clip, checkout, monkeypatch, capsys):
+    @pytest.mark.parametrize("system", ["sms", "gg"])
+    def test_each_console_builds_its_own_film_and_names_it_after_the_source(
+        self, clip, checkout, docker, system
+    ):
         # Arrange
-        log = fake_docker(monkeypatch, checkout)
-        rom = checkout / SMS_ROM
-        rom.parent.mkdir(parents=True)
-        rom.write_bytes(bytes(FAKE.random_int(1, 64)))
+        rom = built(checkout, extension=f".{system}")
+        wanted = checkout / "out" / f"{clip.stem}.{system}"
 
         # Act
-        code = cartridge.main(baking(clip, checkout))
+        code = cartridge.main(baking(clip, checkout, "--target", system))
 
         # Assert
-        assert code == 0
-        assert "make --no-print-directory rom" in log.read_text()
-        assert f"{SMS_ROM}  {rom.stat().st_size} bytes" in capsys.readouterr().out
+        asked = docker.read_text()
+        assert (code, wanted.read_bytes()) == (Exit.DONE, rom)
+        assert f"make --no-print-directory rom TARGET={system}" in asked
+        assert f"{checkout.resolve() / 'out' / 'film' / system}:/film:ro" in asked
 
-    def test_a_failed_build_returns_its_status(self, clip, checkout, monkeypatch, capsys):
+    def test_the_cartridge_goes_where_output_says(self, clip, checkout, monkeypatch):
+        # Arrange
+        fake_docker(monkeypatch, checkout)
+        rom = built(checkout, extension=".sms")
+        wanted = checkout / FAKE.word() / f"{FAKE.word()}.sms"
+
+        # Act
+        code = cartridge.main(baking(clip, checkout, "--output", str(wanted)))
+
+        # Assert
+        assert (code, wanted.read_bytes()) == (Exit.DONE, rom)
+
+    def test_a_failed_build_is_a_failed_tool(self, clip, checkout, monkeypatch, capsys):
         # Arrange
         fake_docker(monkeypatch, checkout, status=FAKE.random_int(1, 100))
         argv = baking(clip, checkout)
@@ -107,10 +130,10 @@ class TestTheRomBuild:
         code = cartridge.main(argv)
 
         # Assert
-        assert code == MAKE_FAILED
-        assert str(SMS_ROM) not in capsys.readouterr().out
+        assert code == Exit.TOOL_FAILED
+        assert ".sms" not in capsys.readouterr().out
 
-    def test_bake_only_stops_before_the_build(self, clip, checkout, monkeypatch, capsys):
+    def test_bake_only_stops_before_the_build(self, clip, checkout, monkeypatch):
         # Arrange
         log = fake_docker(monkeypatch, checkout)
         argv = baking(clip, checkout, "--bake-only")
@@ -119,38 +142,27 @@ class TestTheRomBuild:
         code = cartridge.main(argv)
 
         # Assert
-        assert code == 0
-        assert not log.exists()
-        assert f"baked into {checkout / 'assets'}" in capsys.readouterr().err
+        assert (code, log.exists()) == (Exit.DONE, False)
+        assert (checkout / "out" / "film" / "sms" / "movie.h").is_file() is True
 
-    def test_a_failed_bake_skips_the_build(self, clip, checkout, monkeypatch):
+    def test_a_film_that_does_not_fit_skips_the_build(self, clip, checkout, monkeypatch):
         # Arrange
         log = fake_docker(monkeypatch, checkout)
         argv = baking(clip, checkout, "--max-banks", "1", "--cap", "220", "--fps", "12")
+        whole = ["--columns", "32", "--rows", "18", "--reuse", "0.0"]
 
         # Act
-        code = cartridge.main(
-            [
-                *argv,
-                "--columns",
-                "32",
-                "--rows",
-                "18",
-                "--reuse",
-                "0.0",
-            ]
-        )
+        code = cartridge.main([*argv, *whole])
 
         # Assert
-        assert code == REFUSED
-        assert not log.exists()
+        assert (code, log.exists()) == (Exit.DOES_NOT_FIT, False)
 
     def test_the_rom_is_named_after_the_package(self):
         # Arrange
         makefile = (ROOT / "Makefile").read_text()
 
         # Act
-        named = f"ROM_NAME     := {SMS_ROM.stem}\n" in makefile
+        named = "ROM_NAME     := smsggmedia\n" in makefile
 
         # Assert
-        assert (named, SMS_ROM) == (True, Path("build") / "smsggmedia.sms")
+        assert named is True

@@ -7,10 +7,12 @@ import numpy as np
 import numpy.typing as npt
 from fmvcore import source
 
-from smsggmedia import bake, dials, limits, output, pacing, weave
+from smsggmedia import bake, dials, output, pacing, region, weave
 
 P90: Final = 0.9
 MOST_MERGED_SHOWN: Final = 3
+
+Figure = float | list[int] | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,6 +29,8 @@ class Baked:
     pace: pacing.Pace | None = None
     bars: source.Bars | None = None
     keys: tuple[int, ...] = (0,)
+    picks: tuple[int, ...] = ()
+    timing: region.Timing = region.NTSC
 
     @property
     def samples(self) -> int:
@@ -40,12 +44,12 @@ def most_merged(per_frame: list[int]) -> list[int]:
 
 def sample_rate(baked: Baked) -> float:
     fields = sum(len(chunks) for chunks in baked.fields)
-    return baked.samples * limits.NTSC_FIELD_HZ / fields
+    return baked.samples * baked.timing.field_hz / fields
 
 
 def build_report(
-    *, baked: Baked, blob: bytes, banks: int, settled: dials.Dials
-) -> dict[str, float | list[int] | None]:
+    *, baked: Baked, blob: bytes, banks: int, settled: dials.Dials, blurred: float
+) -> dict[str, Figure]:
     return {
         **_timing_report(baked, blob=blob, banks=banks),
         **_picture_report(baked),
@@ -53,17 +57,18 @@ def build_report(
         "reuse": settled.reuse,
         "dither": baked.dither,
         "fps": settled.fps,
+        "blurred_error": round(blurred, 5),
         "samples": baked.samples,
         "sample_hz": round(sample_rate(baked)),
         "bars": list(baked.bars) if baked.bars is not None else None,
     }
 
 
-def _timing_report(baked: Baked, *, blob: bytes, banks: int) -> dict[str, float | list[int] | None]:
+def _timing_report(baked: Baked, *, blob: bytes, banks: int) -> dict[str, Figure]:
     frames_shown = len(baked.encoded.frames)
     per_frame = [len(chunks) for chunks in baked.fields]
     chunks = sum(per_frame)
-    played = chunks / limits.NTSC_FIELD_HZ
+    played = chunks / baked.timing.field_hz
     return {
         "frames": frames_shown,
         "frames_decoded": baked.decoded,
@@ -81,7 +86,7 @@ def _timing_report(baked: Baked, *, blob: bytes, banks: int) -> dict[str, float 
     }
 
 
-def _picture_report(baked: Baked) -> dict[str, float | list[int] | None]:
+def _picture_report(baked: Baked) -> dict[str, Figure]:
     encoded = baked.encoded
     return {
         "patterns_uploaded": encoded.uploaded,

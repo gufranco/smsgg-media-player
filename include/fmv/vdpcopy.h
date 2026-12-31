@@ -13,7 +13,15 @@ typedef struct {
     u8 count;
 } fmv_vdp_run;
 
+typedef struct {
+    u8 low;
+    u8 high;
+    u8 *target;
+    u8 count;
+} fmv_vdp_room;
+
 void fmv_vdp_copy(const fmv_vdp_run *run);
+void fmv_vdp_fetch(const fmv_vdp_room *room);
 
 static inline void fmv_vdp_write(u16 address, u8 code, const u8 *source, u8 count)
 {
@@ -22,6 +30,13 @@ static inline void fmv_vdp_write(u16 address, u8 code, const u8 *source, u8 coun
     };
 
     fmv_vdp_copy(&run);
+}
+
+static inline void fmv_vdp_read(u16 address, u8 *target, u8 count)
+{
+    const fmv_vdp_room room = {(u8)(address & 0xFFu), (u8)(address >> 8), target, count};
+
+    fmv_vdp_fetch(&room);
 }
 
 #endif

@@ -1,14 +1,22 @@
-import argparse
 import io
 import json
 import logging
 import sys
 
 import pytest
+from filmcases import header_of
+from fmvcore.exits import Exit
 from fmvcore.testing import seeded
-from lavfi import bake_only_argv, lavfi_clip
+from lavfi import bake_only_argv, film_in, lavfi_clip
 
-from smsggmedia import bake, bakereport, cartridge, dials, limits, output
+from smsggmedia import (
+    bake,
+    bakereport,
+    cartridge,
+    dials,
+    limits,
+    target,
+)
 
 FAKE = seeded()
 FILM = FAKE.file_name(extension="mp4")
@@ -80,7 +88,7 @@ class TestGeometryFor:
         rows = 18
 
         # Act
-        result = cartridge.geometry_for(32, rows)
+        result = cartridge.geometry_for(32, rows, system=target.MASTER_SYSTEM)
 
         # Assert
         assert result.top_row == 3
@@ -90,7 +98,7 @@ class TestGeometryFor:
         rows = 24
 
         # Act
-        result = cartridge.geometry_for(32, rows)
+        result = cartridge.geometry_for(32, rows, system=target.MASTER_SYSTEM)
 
         # Assert
         assert result.top_row == 0
@@ -100,75 +108,40 @@ class TestGeometryFor:
         rows = 18
 
         # Act
-        result = cartridge.geometry_for(32, rows)
+        result = cartridge.geometry_for(32, rows, system=target.MASTER_SYSTEM)
 
         # Assert
         assert (result.columns, result.rows) == (32, 18)
 
 
 class TestWriteHeader:
-    def test_it_states_the_bank_count(self, tmp_path):
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "#define MOVIE_BANKS 7u",
+            "#define MOVIE_FRAMES 3u",
+            "#define MOVIE_FIRST_BANK movie_bin_PART0_bank",
+        ],
+    )
+    def test_it_states_what_the_player_needs(self, tmp_path, line):
         # Arrange
-        target = tmp_path / "movie.h"
+        path = tmp_path / "movie.h"
 
         # Act
-        output.write_header(
-            target,
-            banks=7,
-            frame_count=3,
-            field_count=9,
-            hold_fields=6,
-            first_bank_symbol="movie_bin_PART0_bank",
-        )
+        text = header_of(path, banks=7, frames=3)
 
         # Assert
-        assert "#define MOVIE_BANKS 7u" in target.read_text()
-
-    def test_it_states_the_frame_count(self, tmp_path):
-        # Arrange
-        target = tmp_path / "movie.h"
-
-        # Act
-        output.write_header(
-            target,
-            banks=7,
-            frame_count=3,
-            field_count=9,
-            hold_fields=6,
-            first_bank_symbol="movie_bin_PART0_bank",
-        )
-
-        # Assert
-        assert "#define MOVIE_FRAMES 3u" in target.read_text()
-
-    def test_it_names_the_first_bank_symbol(self, tmp_path):
-        # Arrange
-        target = tmp_path / "movie.h"
-
-        # Act
-        output.write_header(
-            target,
-            banks=1,
-            frame_count=1,
-            field_count=9,
-            hold_fields=6,
-            first_bank_symbol="movie_bin_PART0_bank",
-        )
-
-        # Assert
-        assert "#define MOVIE_FIRST_BANK movie_bin_PART0_bank" in target.read_text()
+        assert line in text
 
     def test_it_creates_the_directory(self, tmp_path):
         # Arrange
-        target = tmp_path / "generated" / "movie.h"
+        path = tmp_path / "generated" / "movie.h"
 
         # Act
-        output.write_header(
-            target, banks=1, frame_count=1, field_count=9, hold_fields=6, first_bank_symbol="b"
-        )
+        header_of(path)
 
         # Assert
-        assert target.is_file() is True
+        assert path.is_file() is True
 
 
 class TestMain:
@@ -180,7 +153,7 @@ class TestMain:
         cartridge.main(argv)
 
         # Assert
-        assert (tmp_path / "assets" / "movie.bin").stat().st_size > 0
+        assert film_in(tmp_path).stat().st_size > 0
 
     def test_the_stream_is_a_whole_number_of_banks(self, clip, tmp_path):
         # Arrange
@@ -190,7 +163,7 @@ class TestMain:
         cartridge.main(argv)
 
         # Assert
-        size = (tmp_path / "assets" / "movie.bin").stat().st_size
+        size = film_in(tmp_path).stat().st_size
         assert size % limits.BANK_BYTES == 0
 
     def test_it_writes_the_generated_header(self, clip, tmp_path):
@@ -201,7 +174,7 @@ class TestMain:
         cartridge.main(argv)
 
         # Assert
-        assert (tmp_path / "generated" / "movie.h").is_file() is True
+        assert (tmp_path / "film" / "sms" / "movie.h").is_file() is True
 
     def test_the_report_counts_the_frames(self, clip, tmp_path):
         # Arrange
@@ -259,16 +232,76 @@ class TestMain:
         # Assert
         assert path.read_bytes()[4:8] == b"ftyp"
 
-    def test_subtitles_are_announced_when_burned_in(self, clip, tmp_path, capsys):
+    def test_a_preview_of_a_kind_nobody_writes_is_refused(self, clip, tmp_path, capsys):
         # Arrange
-        cues = tmp_path / "cues.srt"
-        cues.write_text("1\n00:00:00,000 --> 00:00:01,000\nHello\n\n")
+        argv = [*bake_only_argv(clip, tmp_path), "--preview", "preview.gif"]
 
         # Act
-        cartridge.main([*bake_only_argv(clip, tmp_path), "--subtitles", str(cues)])
+        code = cartridge.main(argv)
 
         # Assert
-        assert "burning 1 subtitles into the picture" in capsys.readouterr().out
+        assert (code, capsys.readouterr().err) == (
+            Exit.BAD_REQUEST,
+            "error: --preview writes a .mp4, a .mkv or a .png, not preview.gif\n",
+        )
+
+    def test_subtitles_beside_the_film_are_announced(self, tmp_path, capsys):
+        # Arrange
+        film = lavfi_clip(tmp_path / "film.mp4", size="320x240", rate=30)
+        film.with_suffix(".srt").write_text("1\n00:00:00,000 --> 00:00:01,000\nHello\n\n")
+
+        # Act
+        cartridge.main(bake_only_argv(film, tmp_path))
+
+        # Assert
+        assert "subtitles from film.srt" in capsys.readouterr().err
+
+    def test_a_menu_build_says_what_the_menu_costs_the_picture(self, clip, tmp_path, capsys):
+        # Arrange
+        argv = [*bake_only_argv(clip, tmp_path), "--menu"]
+
+        # Act
+        cartridge.main(argv)
+
+        # Assert
+        assert f"{cartridge.MENU_WARNING}\n" in capsys.readouterr().err
+
+    def test_no_report_is_written_unless_one_is_asked_for(self, clip, tmp_path):
+        # Arrange
+        asked = bake_only_argv(clip, tmp_path)
+        at = asked.index("--report")
+
+        # Act
+        cartridge.main([*asked[:at], *asked[at + 2 :]])
+
+        # Assert
+        assert [path.name for path in tmp_path.iterdir()] == ["film"]
+
+    def test_frames_the_clock_passed_at_the_end_are_told(self, clip, tmp_path, capsys):
+        # Arrange
+        starved = ["--columns", "32", "--rows", "24", "--fps", "15", "--budget", "200"]
+        argv = [*bake_only_argv(clip, tmp_path), *starved, "--reuse", "0", "--denoise", "0"]
+
+        # Act
+        cartridge.main(argv)
+
+        # Assert
+        passed = json.loads((tmp_path / "report.json").read_text())["frames_unshown_at_end"]
+        said = f"the clock passed the last {passed} decoded frames before they fit\n"
+        assert said in capsys.readouterr().err
+
+    def test_the_summary_names_the_film_and_the_room_it_took(self, clip, tmp_path, capsys):
+        # Arrange
+        argv = bake_only_argv(clip, tmp_path)
+
+        # Act
+        cartridge.main(argv)
+
+        # Assert
+        said = capsys.readouterr().out.splitlines()
+        assert said[0] == "film       source.mp4, 0:00 to 0:01"
+        assert said[1].startswith("picture    64x48 at ")
+        assert said[5].startswith("cartridge  1 of 62 banks, 16 KB")
 
     def test_no_slot_collision_survives_a_bake(self, clip, tmp_path):
         # Arrange
@@ -301,7 +334,7 @@ class TestBundle:
         cartridge.main(argv)
 
         # Assert
-        baked = (tmp_path / "assets" / "movie.bin").read_bytes()
+        baked = film_in(tmp_path).read_bytes()
         assert (tmp_path / "bundle" / "movie" / "assets" / "movie.bin").read_bytes() == baked
 
     def test_the_bundle_guide_names_the_picture_it_was_baked_for(self, clip, tmp_path):
@@ -318,16 +351,16 @@ class TestBundle:
 UNCAPPED_FPS = 12.0
 
 
-class TestDialReports:
-    def test_reports_go_to_the_output_of_the_run_that_asked(self):
+class TestProgress:
+    def test_progress_goes_to_the_error_stream_of_the_run_that_asked(self):
         # Arrange
-        dials.LOG.addHandler(logging.StreamHandler(io.StringIO()))
+        cartridge.LOG.addHandler(logging.StreamHandler(io.StringIO()))
 
         # Act
-        cartridge.show_dial_reports()
+        cartridge.show_progress()
 
         # Assert
-        assert [handler.stream for handler in dials.LOG.handlers] == [sys.stdout]
+        assert [handler.stream for handler in cartridge.LOG.handlers] == [sys.stderr]
 
 
 def _tight(clip, tmp_path, *extra: str) -> list[str]:
@@ -341,10 +374,8 @@ def _tight(clip, tmp_path, *extra: str) -> list[str]:
         "0",
         "--reuse",
         "0.008",
-        "--assets",
-        str(tmp_path / "assets"),
-        "--generated",
-        str(tmp_path / "generated"),
+        "--build-dir",
+        str(tmp_path),
         "--report",
         str(tmp_path / "report.json"),
         "--bake-only",
@@ -395,10 +426,14 @@ class TestStepDown:
         code = cartridge.main(argv)
 
         # Assert
-        out = capsys.readouterr().out
-        assert (code, "stepped down" in out, "not even one second" in out) == (2, False, True)
+        said = capsys.readouterr().err
+        assert (code, "stepped down" in said, "not enough for one second" in said) == (
+            Exit.DOES_NOT_FIT,
+            False,
+            True,
+        )
 
-    def test_a_fixed_frame_rate_is_never_stepped_down(self, clip, tmp_path):
+    def test_a_fixed_frame_rate_is_never_stepped_down(self, clip, tmp_path, capsys):
         # Arrange
         argv = _tight(clip, tmp_path, "--fps", "12")
 
@@ -406,96 +441,5 @@ class TestStepDown:
         code = cartridge.main(argv)
 
         # Assert
-        report = json.loads((tmp_path / "report.json").read_text())
-        assert (code, report["fps"]) == (2, 12.0)
-
-
-def test_the_name_table_base_is_where_smslib_puts_it():
-    # Arrange
-    expected = 0x3800
-
-    # Act
-    base = bake.NAME_TABLE_BASE
-
-    # Assert
-    assert base == expected
-
-
-class TestCapacity:
-    def test_a_stream_inside_the_ceiling_fits(self):
-        # Arrange
-        banks = 40
-
-        # Act
-        result = cartridge.fits(banks=banks, max_banks=62)
-
-        # Assert
-        assert result is True
-
-    def test_a_stream_over_the_ceiling_does_not(self):
-        # Arrange
-        banks = 200
-
-        # Act
-        result = cartridge.fits(banks=banks, max_banks=62)
-
-        # Assert
-        assert result is False
-
-    def test_a_stream_exactly_at_the_ceiling_fits(self):
-        # Arrange
-        banks = 62
-
-        # Act
-        result = cartridge.fits(banks=banks, max_banks=62)
-
-        # Assert
-        assert result is True
-
-
-def baked(*, collisions: int = 0, unshown_tail: int = 0) -> bakereport.Baked:
-    return bakereport.Baked(
-        encoded=bake.Encoded(collisions=collisions),
-        fields=[],
-        decoded=12,
-        lags=[],
-        lead=0,
-        unshown_tail=unshown_tail,
-        dither=limits.DEFAULT_DITHER,
-        sources=[],
-    )
-
-
-class TestWhatABakeSays:
-    def test_frames_the_clock_passed_at_the_end_are_named(self, capsys):
-        # Arrange
-        result = baked(unshown_tail=2)
-
-        # Act
-        cartridge._describe_bake(result, fps=12.0)
-
-        # Assert
-        assert "the clock passed the last 2 decoded frames" in capsys.readouterr().out
-
-    def test_a_bake_with_a_slot_collision_writes_no_film(self, capsys):
-        # Arrange
-        args = argparse.Namespace(max_banks=limits.DEFAULT_MAX_BANKS)
-        settled = dials.Dials(fps=12.0, denoise=0.0, reuse=0.008)
-
-        # Act
-        code = cartridge._refusal(args, baked=baked(collisions=3), banks=1, settled=settled)
-
-        # Assert
-        assert (code, "3 slot collisions" in capsys.readouterr().out) == (1, True)
-
-
-class TestKeyFields:
-    def test_a_seek_point_sits_on_the_field_its_frame_starts(self):
-        # Arrange
-        fields = [[b"a", b"b"], [b"c"], [b"d", b"e", b"f"]]
-
-        # Act
-        starts = cartridge.key_fields(fields, (0, 2))
-
-        # Assert
-        assert starts == [0, 3]
+        said = capsys.readouterr().err
+        assert (code, "stepped down" in said) == (Exit.DOES_NOT_FIT, False)

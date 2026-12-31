@@ -8,6 +8,7 @@ from smsggmedia import console, pacing, smscolor, target
 END_CHUNK: Final = 0x00
 END_FRAME: Final = 0x01
 VRAM: Final = 0x02
+NAMES: Final = 0x0E
 CLOSE: Final = target.NARROW_CLOSE
 CLOSE_WIDE: Final = target.WIDE_CLOSE
 NEXT_BANK: Final = 0xFF
@@ -15,12 +16,14 @@ ENDS: Final = (END_CHUNK, END_FRAME)
 
 MAX_RUN: Final = 255
 VRAM_HEADER: Final = 4
+NAMES_HEADER: Final = 5
 CLOSE_HEADER: Final = 2
 TERMINATOR: Final = 1
 
 CLOSE_BYTES: Final = smscolor.CRAM_BYTES
 WIDE_CLOSE_BYTES: Final = smscolor.CRAM_BYTES * target.GAME_GEAR.cram_entry_bytes
 CLOSE_KINDS: Final = (CLOSE, CLOSE_WIDE)
+MEMORY_KINDS: Final = (VRAM, NAMES)
 REGISTER_VALUES: Final = 0x100
 SMALLEST_BANK: Final = 2
 
@@ -32,22 +35,25 @@ class Write:
     data: bytes
 
     def __post_init__(self) -> None:
-        if self.target not in (VRAM, *CLOSE_KINDS):
+        if self.target not in (*MEMORY_KINDS, *CLOSE_KINDS):
             msg = f"target {self.target} is not a destination the player knows"
             raise ValueError(msg)
         if self.address < 0:
             msg = f"address {self.address} is negative"
             raise ValueError(msg)
-        ceiling = console.VRAM_BYTES if self.target == VRAM else REGISTER_VALUES
-        if self.address + (len(self.data) if self.target == VRAM else 1) > ceiling:
+        memory = self.target in MEMORY_KINDS
+        ceiling = console.VRAM_BYTES if memory else REGISTER_VALUES
+        if self.address + (len(self.data) if memory else 1) > ceiling:
             msg = f"a run at {self.address:#06x} of {len(self.data)} bytes passes {ceiling:#06x}"
             raise ValueError(msg)
 
 
 def header_bytes(kind: int) -> int:
-    if kind == VRAM:
-        return VRAM_HEADER
-    return CLOSE_HEADER
+    return {VRAM: VRAM_HEADER, NAMES: NAMES_HEADER}.get(kind, CLOSE_HEADER)
+
+
+def table_row(address: int) -> int:
+    return (address - console.BACK_TABLE_BASE) // console.ROW_BYTES
 
 
 def close_bytes(kind: int) -> int:
@@ -71,9 +77,11 @@ def split_runs(writes: list[Write], *, max_run: int = MAX_RUN) -> list[Write]:
 
 
 def run_cost(run: Write, pace: pacing.Pace | None = None) -> int:
-    if pace is None or run.target != VRAM:
+    if pace is None or run.target not in MEMORY_KINDS:
         return header_bytes(run.target) + len(run.data)
-    return -(-pace.run_cycles(len(run.data)) // pacing.BYTE_CYCLES)
+    size = len(run.data)
+    cycles = pace.run_cycles(size) if run.target == VRAM else pace.names_cycles(size)
+    return -(-cycles // pacing.BYTE_CYCLES)
 
 
 def _longest_run(room: int, pace: pacing.Pace | None) -> int:
@@ -131,9 +139,10 @@ def _split_close(chunk: bytes) -> tuple[bytes, bytes]:
         if kind in CLOSE_KINDS:
             size = CLOSE_HEADER + close_bytes(kind)
             return chunk[:pos] + chunk[pos + size :], chunk[pos : pos + size]
-        if kind != VRAM:
+        if kind not in MEMORY_KINDS:
             break
-        pos += VRAM_HEADER + chunk[pos + 3]
+        header = header_bytes(kind)
+        pos += header + chunk[pos + header - 1]
     return chunk, b""
 
 
@@ -175,11 +184,15 @@ def pack_frames(frames: list[list[bytes]], *, bank_size: int) -> Packed:
     return Packed(blob=bytes(blob), banks=len(blob) // bank_size, starts=tuple(starts))
 
 
+def memory_run(run: Write) -> bytes:
+    row = [table_row(run.address)] if run.target == NAMES else []
+    header = [run.target, *row, run.address & 0xFF, run.address >> 8, len(run.data)]
+    return bytes(header) + run.data
+
+
 def _emit(run: Write) -> bytes:
-    if run.target == VRAM:
-        return (
-            bytes([VRAM, run.address & 0xFF, (run.address >> 8) & 0xFF, len(run.data)]) + run.data
-        )
+    if run.target in MEMORY_KINDS:
+        return memory_run(run)
     return bytes([run.target, run.address & 0xFF]) + run.data
 
 

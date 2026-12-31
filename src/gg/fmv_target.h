@@ -15,7 +15,19 @@ typedef u16 fmv_colour;
 #define FMV_MENU_ACCENT 0x019Fu
 #define FMV_MENU_DIM    0x0766u
 #define FMV_COLOUR_ASSERT    0x0F00u
-#define FMV_KEYS_TEXT        "1 restarts 2 stops Start pauses Up mutes Down diag Left/Right seek"
+#define FMV_KEYS_TEXT "1 plays or restarts, 2 stops, Start pauses, Up sound, Down diagnostics, Left/Right seek"
+
+#define FMV_VISIBLE_TOP 3u
+#define FMV_VISIBLE_LEFT 6u
+#define FMV_VISIBLE_ROWS 18u
+#define FMV_VISIBLE_COLUMNS 20u
+#define FMV_MENU_ICON_COLUMN 1u
+#define FMV_MENU_MUTE_COLUMN 3u
+#define FMV_MENU_ELAPSED_COLUMN 8u
+#define FMV_MENU_SLASH_COLUMN 13u
+#define FMV_MENU_TOTAL_COLUMN 14u
+#define FMV_DIAG_LEFT 0u
+#define FMV_DIAG_RIGHT 11u
 
 #define FMV_SPRITE_PALETTE   16u
 

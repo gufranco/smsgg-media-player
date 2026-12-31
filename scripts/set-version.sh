@@ -47,9 +47,13 @@ header_version() {
 replace_header_version() {
   local wanted=$1
   local scratch
+  local major minor
   scratch=$(mktemp "${TMPDIR:-/tmp}/smsggmedia-header-XXXXXX")
+  IFS=. read -r major minor _ <<<"${wanted}"
 
-  sed "s/^#define FMV_VERSION \".*\"$/#define FMV_VERSION \"${wanted}\"/" \
+  sed -e "s/^#define FMV_VERSION \".*\"$/#define FMV_VERSION \"${wanted}\"/" \
+    -e "s/^#define FMV_VERSION_MAJOR .*$/#define FMV_VERSION_MAJOR ${major}/" \
+    -e "s/^#define FMV_VERSION_MINOR .*$/#define FMV_VERSION_MINOR ${minor}/" \
     "${HEADER}" >"${scratch}"
   cat "${scratch}" >"${HEADER}"
   rm -f "${scratch}"

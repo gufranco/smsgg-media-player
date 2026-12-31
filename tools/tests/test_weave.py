@@ -5,7 +5,7 @@ from itertools import pairwise
 import numpy as np
 import pytest
 
-from smsggmedia import limits, pacing, replay, stream, weave
+from smsggmedia import limits, pacing, region, replay, stream, weave
 
 EIGHT_LINES = 8 * 228
 FIELD_CYCLES = 59_736
@@ -164,7 +164,7 @@ class TestTheLineCounter:
         expected = counted
 
         # Act
-        value = weave.counter(line)
+        value = region.NTSC.counter(line)
 
         # Assert
         assert value == expected
@@ -184,7 +184,7 @@ class TestAWholeFilm:
         opened = [index for index, start in enumerate(starts) if start > starts[0]]
         banks = [bank for bank, _ in packed.starts]
         expected = [index for index in range(1, 24) if banks[index] != banks[index - 1]]
-        assert (opened, starts[opened[0]] - starts[0]) == (expected, 197)
+        assert (opened, starts[opened[0]] - starts[0]) == (expected, 214)
 
     def test_the_marker_and_a_chunk_always_fit_a_bank(self):
         # Arrange
@@ -202,7 +202,7 @@ class TestAWholeFilm:
         one = weave.weave(picture(40), pace=pacing.FULL)
 
         # Act
-        times = weave.film_times([[one, one], [one]])
+        times = weave.film_times([[one, one], [one]], timing=region.NTSC)
 
         # Assert
         own = [slot.at for slot in one.slots]

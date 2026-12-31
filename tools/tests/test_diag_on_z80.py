@@ -1,182 +1,157 @@
 from __future__ import annotations
 
-import struct
-from collections import Counter
+from itertools import pairwise
 
+import filmz80
 import pytest
-from z80vdp import SAT_Y, Session, expected_pixels, load, pixels, run, sprites
+from consolez80 import DOWN
 
-TOP_ROW = [191, 240, 241, 242, 243]
-BOTTOM_ROW = [245, 246, 247, 250, 251]
-FIRST_SPRITE = 40
-ROW_X = [108, 116, 124, 132, 140]
-TOP_Y = 103
-BOTTOM_Y = 115
-SPRITE_HEIGHT = 8
-SPRITES_PER_LINE = 8
-FRAME_INTERRUPT_LINE = 0xC1
-FIELD_LIMIT = 12
-LATE_LINE = 190
-SPRITE_END = 0xD0
-SECOND_PAYLOAD = 0xD010
+DIAG_ROWS = 9
+BLANK_FLOOR = 16
+PAST_FOUR_DIGITS = 40_000
+FIELDS_A_SECOND = 60
+DRAWN_FIELDS = 30
+PAST_A_SECOND = 45
+TWO_SECONDS = 2 * FIELDS_A_SECOND
+LABELS = [
+    ("WIDTH", "HIGH"),
+    ("FPS", "HOLD"),
+    ("REUSE", "NOISE"),
+    ("KEYS", "ROM"),
+    ("HZ", "TILES"),
+    ("FRAME", "OF"),
+    ("KEY", "BANK"),
+    ("UPDATE", "PEAK"),
+    ("OVER", "SPARE"),
+]
+
+
+@pytest.fixture(scope="module", params=filmz80.SYSTEMS)
+def system(request) -> str:
+    return request.param
 
 
 @pytest.fixture(scope="module")
-def built():
-    return load()
+def diagnosed(system):
+    television = filmz80.opened(system)
+    television.tap(DOWN)
+    television.play(PAST_A_SECOND)
+    return television
 
 
-def seen(*, frame: int, total: int, bank: int, defers: int) -> bytes:
-    return struct.pack("<HHBH", frame, total, bank, defers)
+def spares_sampled(television, system: str, fields: int) -> list[int]:
+    sampler = filmz80.shelf(system).names["_fmv_diag_spare"]
+    end = television.cpu.cycles + fields * television.timing.field_cycles
+    sampled = []
+    while television.cpu.cycles < end:
+        if television.cpu.registers.pc == sampler:
+            sampled.append(television.cpu.registers.a)
+        television.step()
+    return sampled
 
 
-def view() -> bytes:
-    return struct.pack("<IIBB", 600, 1800, 0, 1)
+def readings(television) -> dict[str, int]:
+    words = " ".join(television.panel(top=0, rows=DIAG_ROWS)).split()
+    return dict(zip(words[::2], (int(word) for word in words[1::2]), strict=True))
 
 
-def work_over_fields(session: Session) -> None:
-    for _ in range(FIELD_LIMIT):
-        session.vdp.start_at(0)
-        session.call("_fmv_diag_work")
-
-
-def busiest_line(entries: list[tuple[int, int, int]]) -> int:
-    lines: Counter[int] = Counter()
-    for y, _, _ in entries:
-        lines.update(range(y + 1, y + 1 + SPRITE_HEIGHT))
-    return max(lines.values())
-
-
-class TestShow:
-    def test_the_top_row_reads_frame_over_total(self, built):
+class TestTheDiagnostics:
+    def test_every_row_carries_its_two_names(self, diagnosed):
         # Arrange
-        payload = seen(frame=12, total=240, bank=3, defers=5)
+        rows = diagnosed.panel(top=0, rows=DIAG_ROWS)
 
         # Act
-        vdp = run(built, "_fmv_diag_show", payload)
+        names = [tuple(word for word in row.split() if word.isalpha()) for row in rows]
 
         # Assert
-        assert pixels(vdp, TOP_ROW) == expected_pixels("F0012/0240")
+        assert names == LABELS
 
-    def test_the_bottom_row_reads_bank_and_deferred_fields(self, built):
+    def test_the_facts_are_the_ones_the_film_carries(self, diagnosed, system):
         # Arrange
-        payload = seen(frame=12, total=240, bank=3, defers=5)
+        film = filmz80.baked_film(system).film
+        facts = film.facts
 
         # Act
-        vdp = run(built, "_fmv_diag_show", payload)
+        read = readings(diagnosed)
 
         # Assert
-        assert pixels(vdp, BOTTOM_ROW) == expected_pixels("B03 D0005 ")
-
-    def test_a_count_past_four_digits_is_held_at_9999(self, built):
-        # Arrange
-        payload = seen(frame=12, total=240, bank=3, defers=40000)
-
-        # Act
-        vdp = run(built, "_fmv_diag_show", payload)
-
-        # Assert
-        assert pixels(vdp, BOTTOM_ROW) == expected_pixels("B03 D9999 ")
-
-    def test_the_rows_follow_the_position_overlay_in_the_sprite_table(self, built):
-        # Arrange
-        payload = seen(frame=1, total=2, bank=2, defers=0)
-
-        # Act
-        vdp = run(built, "_fmv_diag_show", payload)
-
-        # Assert
-        assert sprites(vdp)[FIRST_SPRITE:] == [
-            (TOP_Y, x, number) for x, number in zip(ROW_X, TOP_ROW, strict=True)
-        ] + [(BOTTOM_Y, x, number) for x, number in zip(ROW_X, BOTTOM_ROW, strict=True)]
-
-    def test_every_row_stays_inside_the_game_gear_window(self, built):
-        # Arrange
-        payload = seen(frame=1, total=2, bank=2, defers=0)
-
-        # Act
-        vdp = run(built, "_fmv_diag_show", payload)
-
-        # Assert
-        assert all(
-            y + 1 >= 24 and y + 8 <= 167 and x >= 48 and x + 7 <= 207
-            for y, x, _ in sprites(vdp)[FIRST_SPRITE:]
+        fixed = {name: read[name] for name in ("WIDTH", "HIGH", "FPS", "HOLD", "REUSE", "NOISE")}
+        assert fixed == {
+            "WIDTH": facts.width,
+            "HIGH": facts.height,
+            "FPS": facts.fps,
+            "HOLD": facts.slot,
+            "REUSE": facts.reuse,
+            "NOISE": facts.noise,
+        }
+        assert (read["KEYS"], read["ROM"], read["HZ"], read["TILES"], read["OF"]) == (
+            len(film.keys),
+            facts.rom,
+            facts.audio_hz,
+            facts.tiles,
+            film.frames,
         )
 
-    def test_no_line_carries_more_than_eight_sprites_with_both_overlays_up(self, built):
+    def test_the_live_figures_follow_playback(self, diagnosed, system):
         # Arrange
-        session = Session(built, view())
-        session.call("_fmv_osd_show")
-        session.poke(SECOND_PAYLOAD, seen(frame=1, total=2, bank=2, defers=0))
+        slot = filmz80.baked_film(system).film.facts.slot
 
         # Act
-        session.call("_fmv_diag_show", hl=SECOND_PAYLOAD)
+        read = readings(diagnosed)
 
         # Assert
-        assert busiest_line(sprites(session.vdp)) <= SPRITES_PER_LINE
+        assert (read["KEY"], read["OVER"]) == (1, 0)
+        assert (read["BANK"], read["UPDATE"]) == (filmz80.FIRST_BANK, slot)
+        assert read["FRAME"] == pytest.approx(FIELDS_A_SECOND / slot, abs=1)
+        assert slot <= read["PEAK"] <= 2 * slot
 
-
-class TestHide:
-    def test_hiding_ends_the_sprite_list_after_the_position_overlay(self, built):
+    def test_the_spare_lines_are_the_fewest_of_every_field(self, system):
         # Arrange
-        routine = "_fmv_diag_hide"
+        television = filmz80.opened(system)
+        television.tap(DOWN)
 
         # Act
-        vdp = run(built, routine)
+        sampled = spares_sampled(television, system, TWO_SECONDS)
 
         # Assert
-        assert vdp.vram[SAT_Y + FIRST_SPRITE] == SPRITE_END
+        assert len(sampled) == pytest.approx(TWO_SECONDS, abs=1)
+        assert readings(television)["SPARE"] in sampled
 
-    def test_hiding_drops_work_still_pending(self, built):
+    def test_a_count_past_four_digits_reads_9999(self, system):
         # Arrange
-        session = Session(built, seen(frame=1, total=2, bank=2, defers=0))
-        session.call("_fmv_diag_open")
-        session.call("_fmv_diag_hide")
-        before = session.vdp.writes
+        place = filmz80.shelf(system)
+        rom = filmz80.shelved(place, filmz80.baked_film(system), frames=PAST_FOUR_DIGITS)
+        television = filmz80.watching(place, rom)
+        television.play(filmz80.OPENING_FIELDS)
 
         # Act
-        work_over_fields(session)
+        television.tap(DOWN)
+        television.play(DRAWN_FIELDS)
 
         # Assert
-        assert session.vdp.writes == before
+        assert readings(television)["OF"] == 9999
 
-
-class TestTheFieldBudget:
-    @pytest.mark.parametrize("line", [0, 60, 120, 160, 185, 191])
-    def test_work_started_in_the_display_returns_before_the_frame_interrupt(self, built, line):
+    def test_their_accesses_keep_the_blanking_floor(self, system):
         # Arrange
-        session = Session(built, seen(frame=9999, total=9999, bank=99, defers=9999))
-        session.call("_fmv_diag_open")
-        session.vdp.start_at(line)
+        television = filmz80.opened(system)
+        television.touched.clear()
 
         # Act
-        session.call("_fmv_diag_work")
+        television.tap(DOWN)
+        television.play(DRAWN_FIELDS)
 
         # Assert
-        assert session.vdp.now() < FRAME_INTERRUPT_LINE
+        assert min(after - before for before, after in pairwise(television.touched)) >= BLANK_FLOOR
 
-    def test_work_with_no_room_writes_nothing(self, built):
+    def test_down_again_takes_them_off_the_film(self, system):
         # Arrange
-        session = Session(built, seen(frame=1, total=2, bank=2, defers=0))
-        session.call("_fmv_diag_open")
-        session.vdp.start_at(LATE_LINE)
+        television = filmz80.opened(system)
+        television.tap(DOWN)
+        television.play(DRAWN_FIELDS)
 
         # Act
-        session.call("_fmv_diag_work")
+        television.tap(DOWN)
+        television.play(DRAWN_FIELDS)
 
         # Assert
-        assert session.vdp.writes == 0
-
-    def test_work_spread_over_fields_draws_what_show_draws(self, built):
-        # Arrange
-        payload = seen(frame=12, total=240, bank=3, defers=5)
-        session = Session(built, payload)
-        session.call("_fmv_diag_open")
-
-        # Act
-        work_over_fields(session)
-
-        # Assert
-        assert pixels(session.vdp, TOP_ROW + BOTTOM_ROW) == pixels(
-            run(built, "_fmv_diag_show", payload), TOP_ROW + BOTTOM_ROW
-        )
+        assert set("".join(television.panel(top=0, rows=DIAG_ROWS))) == {"?"}

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Final
+
+from smsggmedia.region import NTSC, REGIONS, Timing
 
 NARROW_CLOSE: Final = 0x05
 WIDE_CLOSE: Final = 0x07
@@ -18,6 +20,15 @@ class Target:
     close_kind: int
     region: int
     extension: str
+    timing: Timing = NTSC
+
+    @property
+    def pixel_aspect(self) -> float:
+        return 1.0 if self.close_kind == WIDE_CLOSE else self.timing.pixel_aspect
+
+    @property
+    def field_share(self) -> float:
+        return self.timing.lines / NTSC.lines
 
 
 MASTER_SYSTEM: Final = Target(
@@ -55,3 +66,11 @@ def named(name: str) -> Target:
         msg = f"no target named {name!r}; the targets are {known}"
         raise ValueError(msg)
     return found
+
+
+def in_region(system: Target, region: str) -> Target:
+    timing = REGIONS[region]
+    if system.close_kind == WIDE_CLOSE and timing != NTSC:
+        msg = f"the {system.console} runs at 60 fields a second everywhere, so it has no {region}"
+        raise ValueError(msg)
+    return replace(system, timing=timing)

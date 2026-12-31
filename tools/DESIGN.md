@@ -106,9 +106,15 @@ moment the frame shows.
 
 One command: point it at a video file and get the ROM. It bakes the film,
 then builds through `make rom`, the same Docker path a manual build takes,
-and names the ROM after the package, `build/smsggmedia.sms`. `--bake-only`
-stops after the bake. A source with no audio track is announced, so a
-silent cartridge never comes as a surprise.
+and names the ROM after the film, `build/my-film.sms` or `.gg`, or after
+`--output`. `make rom` on its own still writes `build/smsggmedia.sms`, since
+it knows no film's name. `--bake-only` stops after the bake. A source with no
+audio track is announced, so a silent cartridge never comes as a surprise.
+
+Every refusal is one sentence on the error stream and one of the family's exit
+codes, `fmvcore.exits.Exit`. Progress is logged to the error stream and the
+summary, `fmvcore.request`, goes to the output, so a script can read one
+without the other.
 
 The picture is 32 by 24 cells, which is 256 by 192: the whole raster, edge to
 edge, with nothing framing it. A source of another shape is scaled until it
@@ -226,6 +232,9 @@ spends its budget where the picture changes. The cues come from
 parser and 8x8 art the Neo Geo player uses. The text is white with a
 one-pixel black edge so it stays readable over any picture, at most two
 lines of one column per 8 pixels, centred, 8 pixels above the bottom.
+A cue too long for two lines is split into consecutive ones by
+`subtitles.paged`, each with its share of the time, never cut. In a film baked
+with `--menu`, `margin_for` lifts the text above the rows the menu covers.
 The price is that burned subtitles cannot be switched off.
 
 ### [`smsggmedia/console.py`](smsggmedia/console.py)
@@ -260,6 +269,15 @@ Source: Charles MacDonald's VDP documentation.
 
 The second table costs the pattern slots it sits on, so patterns now end at
 0x3000: 384 slots instead of 448.
+
+### [`smsggmedia/delivery.py`](smsggmedia/delivery.py)
+
+Everything a finished bake writes: the film's folder, the bundle, the preview
+and the report. Each console has its own folder, `<build>/film/sms` and
+`<build>/film/gg`: with one folder for both, a Master System ROM built after a
+Game Gear bake packed the Game Gear's film and its 64-byte palette runs.
+A preview video gets the film's samples as its sound through `psgplay`, so it
+is heard as the console model plays it.
 
 ### [`smsggmedia/dials.py`](smsggmedia/dials.py)
 
@@ -325,13 +343,23 @@ Each cell's pixels as Oklab under its own palette, the view the reuse search
 matches residents against. A palette index is a name, not a quantity, so two
 cells are compared by the colours they resolve to.
 
+### [`smsggmedia/fitting.py`](smsggmedia/fitting.py)
+
+Bake until the film fits: the measured dials first, then each coarser reuse,
+then each rung of `stepdown`. When a rung with half the samples wins,
+`with_full_sound` tries the same picture with all of them once more, because a
+rung is chosen on size and the last one often leaves the room. Sound is filled
+in only for the bake that is kept.
+
 ### [`smsggmedia/flags.py`](smsggmedia/flags.py)
 
 The command line of [`smsggmedia/cartridge.py`](smsggmedia/cartridge.py). Every
 numeric flag is range-checked by `fmvcore.arguments` at parse time, so a
 value outside its range stops the run before anything is decoded. The scout
-reuses the picture flags from here, so both commands read a picture the same
-way.
+and `plan` reuse the picture flags from here, so every command reads a picture
+the same way. The names and defaults are the family's, held by
+`tests/test_contract.py`. `--region pal` is refused for the Game Gear, which
+runs at one field rate everywhere.
 
 ### [`smsggmedia/frames.py`](smsggmedia/frames.py)
 
@@ -431,7 +459,7 @@ the film will really get, and the header's `MOVIE_MENU` tells the player.
 The family's menu is one menu, owner's instruction of 2026-10-17, so its
 colours are the Neo Geo player's, `fmvcore.font.MENU_COLOURS`, converted to
 each lattice by rounding each 5-bit channel to the nearest level. Panel, ink,
-accent and dim take the last four entries of the sprite palette, 28 to 31;
+accent and dim take the last four entries of the second palette, 28 to 31;
 the edge colour of the Neo Geo panel's top line draws in dim, because a fifth
 entry would take another colour from the film. `INDEX_OF` maps the art's
 codes to those entries for the menu art generator.
@@ -981,6 +1009,26 @@ cycle constants are counted from the instructions in `src/replay.s`, and
 `tests/test_samples_on_z80.py` holds them there: the built replay runs on a
 Z80 and every sample must land within 12 T-states of the schedule.
 
+A pace also carries the television it is for, `on`, and the time the player
+needs after the picture, `player`: 850 T-states, or 1,240 once `with_menu`
+says the film has one, because the player then also looks at the menu.
+
+### [`smsggmedia/plan.py`](smsggmedia/plan.py)
+
+Estimate, without baking, how much of a film fits at each candidate frame
+rate, from the same probes the rate search scores. The error it prints is the
+search's own, on sampled windows, so it ranks rates of one film and is not
+compared with a bake's.
+
+### [`smsggmedia/region.py`](smsggmedia/region.py)
+
+The two televisions a Master System was sold for, as data: clock, lines in a
+field, where the V counter repeats, and the rate at which a pixel is square.
+Every other module takes a `Timing` and derives the field rate, the bytes a
+field holds and the shape the crop follows, so PAL is one row here and never a
+second path. The sources are in the binding numbers of
+[AGENTS.md](../AGENTS.md); PAL's pixel shape is derived.
+
 ### [`smsggmedia/weave.py`](smsggmedia/weave.py)
 
 Put the places for samples into a field's stream, and know when each plays.
@@ -997,8 +1045,8 @@ is woven before its samples are chosen, because only then are those moments
 known. A field that opens a bank starts 197 T-states later, so the weaving
 follows the same packing the bank writer will use.
 
-`AFTER_CYCLES` is the time the player needs between the end of the picture and
-the first sample of the rest. Swept on the whole ROM run on a model of the
+The pace's `player` is the time the player needs between the end of the picture
+and the first sample of the rest. Swept on the whole ROM run on a model of the
 console, 850 T-states measured best on both consoles, 21.9 dB on the Master
 System and 21.8 on the Game Gear against 20.3 and 20.6 at 1,150, and at 550
 the player arrived late and lost samples. The NTSC V counter counts lines 213
@@ -1332,6 +1380,13 @@ Listings older than the source they were assembled from.
 A failed or partial build leaves the previous listing in place, and
 measuring it would pass code that is not the code being shipped.
 
+### [`smsggmedia/verdict.py`](smsggmedia/verdict.py)
+
+The figure the summary ends with: the finished stream replayed, at most 60
+frames spread over the film, each against the same source frame decoded with no
+denoise, by the core's blurred error. It reads the stream that ships, so it
+cannot flatter a setting the way an encoder's own score can.
+
 ### [`smsggmedia/workingset.py`](smsggmedia/workingset.py)
 
 What lives in VRAM right now, and what it costs to change that.
@@ -1425,8 +1480,9 @@ checksum range has not been confirmed against a built ROM.
 
 The ROM gate, as one script CI and the release both run, so the release can
 never check less than CI does. It bakes a generated clip for both consoles,
-builds a game from each bundle, analyses the C for both, times both builds,
-runs the player on a Z80 against both ROMs, and checks both headers.
+builds the example game from each bundle, with and without the menu, analyses
+the C for both, times both builds, runs the player on a Z80 against both ROMs,
+and checks both headers.
 
 ### [`scripts/compare_capture.py`](scripts/compare_capture.py)
 
@@ -1491,7 +1547,7 @@ System and 351 on the Game Gear.
 
 Write `include/fmv/menuart.h`, the menu's seven fixed tiles, from the core's
 glyph art: the top edge, the panel, both bar caps, the filled and empty bar
-and the knob, each a 4-bitplane sprite tile in the menu's palette entries.
+and the knob, each a 4-bitplane tile in the menu's palette entries.
 The player compiles the header in; the script runs on the host, because the
 toolchain image has no Python packages. `tests/test_menu_art.py` fails when
 the committed header differs from what the art generates, so a change to the
@@ -1500,8 +1556,8 @@ shared art reaches this player through one command.
 ### [`scripts/render_psg.py`](scripts/render_psg.py)
 
 Write a baked film's sound as a mono WAV through `smsggmedia.psgplay`. A
-missing film is refused by name. It reads the stream the baker writes, `assets/movie.bin`
-by default, so what plays is what the cartridge carries.
+missing film is refused by name. It reads the stream the baker writes, such as
+`build/film/sms/assets/movie.bin`, so what plays is what the cartridge carries.
 
 ### [`scripts/trace_vdp.py`](scripts/trace_vdp.py)
 
@@ -1556,6 +1612,10 @@ as test files, so pytest collects nothing from them:
 [`tests/z80vdp.py`](tests/z80vdp.py) and [`tests/replayz80.py`](tests/replayz80.py)
 run the built ROM on a Z80, [`tests/lavfi.py`](tests/lavfi.py) makes a
 generated clip and the arguments of a small bake,
+[`tests/filmcases.py`](tests/filmcases.py) and
+[`tests/filmz80.py`](tests/filmz80.py) bake a short film into the built ROM and
+play it with buttons pressed, [`tests/screenz80.py`](tests/screenz80.py) reads
+that console's screen back,
 [`tests/tunecases.py`](tests/tunecases.py),
 [`tests/bakeframes.py`](tests/bakeframes.py) and
 [`tests/streamwrites.py`](tests/streamwrites.py) hold the frames, scores and
@@ -1614,6 +1674,12 @@ if the two disagree the oracle is measuring a console nobody ships.
 
 These read the sources as text and compare them against the encoder. It is a
 narrow check and it is the only one that spans the two languages.
+
+`fmvcore.contract` holds the other agreement, the one with the family: flags,
+defaults, exit codes, library calls, build switches, menu parts, controls and
+README headings are read from this player and compared with
+`fmvcore/contract.json`. Each difference is named, so a failure says what to
+change and where.
 
 ### [`tests/test_dials.py`](tests/test_dials.py)
 
@@ -1743,7 +1809,29 @@ plays, and a stream the player cannot read ends in silence.
 [`tests/consolez80.py`](tests/consolez80.py) is the console around the Z80:
 the mapper, the frame interrupt, the V counter, the pad and the pause input.
 The same tests hold the menu to its cost: under a tenth of the sound while it
-is up, nothing while it is hidden.
+is up, nothing while it is hidden. It measures 1.8% on both consoles.
+
+### [`tests/test_watch_on_z80.py`](tests/test_watch_on_z80.py)
+
+Play each built cartridge and press what a viewer presses, then read where the
+film is and what is on screen: pause, 1 while playing and while paused, jumps
+and travel, stop and every way of playing again, the end of the film, and a
+corrupt one.
+
+### [`tests/test_television_on_z80.py`](tests/test_television_on_z80.py)
+
+Play a film with its menu and diagnostics up on an NTSC Master System, a PAL
+one and a Game Gear, with the raster moving with the Z80's clock. The clock
+must agree with the time that passed, no field may be missed, every palette
+write must land in the vertical blank and the samples must keep their rate.
+The panel's margin in raster lines was found too small here: a step crossed
+into the next blank and the film lost a field when the diagnostics opened.
+
+### [`tests/test_example_on_z80.py`](tests/test_example_on_z80.py)
+
+Play the example game, built from an emitted bundle: skip its film, let it end,
+play it again, and check the game draws its own screen after each. The build
+with the menu and without sound must never write the PSG.
 
 ### [`tests/test_rest_on_z80.py`](tests/test_rest_on_z80.py)
 

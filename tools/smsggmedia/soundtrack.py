@@ -28,15 +28,20 @@ def play(
     duration: float | None,
     lead: int,
     restarts: Collection[int],
+    conditioned: bool = True,
 ) -> list[list[bytes]]:
-    late = lead * pacing.FIELD_CYCLES
-    edges = samples.edges_of([time - late for time in weave.film_times(frames)])
+    late = lead * pace.timing.field_cycles
+    edges = samples.edges_of(
+        [time - late for time in weave.film_times(frames, timing=pace.timing)],
+        cpu_hz=pace.timing.cpu_hz,
+    )
     heard = samples.prepared(
         source,
         start=start,
         duration=duration,
         cutoff_hz=pace.cutoff_hz,
         length=int(np.ceil(edges[-1])),
+        settings=samples.CONDITIONED if conditioned else samples.PLAIN,
     )
     wanted = samples.wanted_levels(heard, edges, pace.cutoff_hz)
     forced = forced_voices(frames, restarts=restarts)

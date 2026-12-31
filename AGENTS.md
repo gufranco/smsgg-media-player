@@ -23,6 +23,7 @@ Nothing here is verified by compiling. Run the gate.
 | No VDP write pair is under its floor, and every blank copy is guarded | `make timing`, `make timing TARGET=gg` and `SMSGGMEDIA_ROM_REQUIRED=1 pytest tools/tests/test_replay_on_z80.py tools/tests/test_gg_build.py`, after `make rom` and `make rom TARGET=gg` |
 | The baker holds | `uv --project tools run ruff format --check tools/`, `ruff check tools/`, `mypy --config-file tools/pyproject.toml tools/smsggmedia tools/scripts` |
 | The behaviour holds | `SMSGGMEDIA_CLIPS_REQUIRED=1 uv --project tools run python -m pytest tools/tests --cov=smsggmedia --cov=tools/scripts --cov-config=tools/pyproject.toml --cov-fail-under=100` |
+| It matches the other members | `uv --project tools run python -m pytest tools/tests/test_contract.py tools/tests/test_family.py`, against `fmvcore/contract.json` and the shared documents of the core |
 | A commit is clean | [`.githooks/pre-commit`](.githooks/pre-commit), installed once by `make hooks` |
 | Every VDP write of the running ROMs keeps its floor | `uv --project tools run python tools/scripts/trace_vdp.py build/smsggmedia.sms` and `--target gg` on `build/smsggmedia.gg`: MAME headless, its Mark III and Game Gear drivers, no BIOS, every port access timed to the cycle from power-on. Local only; the hook sets `SMSGGMEDIA_MAME_REQUIRED=1` when the player changes |
 | It runs on a console | the Game Gear, reported by the owner; nothing on this machine settles it |
@@ -38,7 +39,12 @@ differ in the exact dimension the design leans on.
 
 It is a public member of a family with neogeo-media-player, the two kept as
 alike as their hardware allows, and held to the requirements in
-[FAMILY.md](FAMILY.md) "What every player does". It fills the 1 MB the Sega
+[FAMILY.md](FAMILY.md) "What every player does". What a viewer, a person at the
+command line or a game can see is set in the core's `fmvcore/contract.json`,
+and [`test_contract.py`](tools/tests/test_contract.py) fails when this player
+differs from it. Before adding or changing a flag, a button, an exit code, a
+library call, a menu part or a README heading, change the contract and the
+other player in the same task. It fills the 1 MB the Sega
 mapper decodes, and its sound is the film's own, as samples on the PSG: the
 three tone channels hold a steady output, and the replay writes one volume to
 port `$7F` about every two lines, between blocks of picture and after them.
@@ -216,6 +222,11 @@ write spacing at all, and every check in this repository runs against one.
 | Z80 clock, NTSC | 3,579,545 Hz, 53.6931 MHz / 15 | [SMS Power, Clock Rate](https://www.smspower.org/Development/ClockRate) |
 | NTSC line and field | 228 T-states a line, 262 lines a field | MacDonald, as above |
 | NTSC field rate | 59.9227 Hz, derived: the clock over 262 lines of 228 T-states. `console.NTSC_FIELD_HZ` computes it rather than storing it | derived from the three rows above |
+| PAL line and field | 228 T-states a line, 313 lines a field: "A PAL machine displays 50 frames per second, each frame has 313 scanlines" | MacDonald, as above |
+| PAL V counter, 192 lines | `00-F2`, then `BA-FF` | MacDonald, as above |
+| Z80 clock, PAL | 3,546,893 Hz, 53.2034 MHz / 15 | [SMS Power, Clock Rate](https://www.smspower.org/Development/ClockRate) |
+| PAL field rate | 49.7014 Hz, derived: the PAL clock over 313 lines of 228 T-states; `region.PAL` computes it | derived from the rows above |
+| PAL pixel shape | 1.386 as wide as tall, derived as the NTSC one is, from the 7.375 MHz a square pixel of a 576-line picture takes at this line structure. No Sega document gives it | derived; not measured on a television |
 | NTSC pixel shape | 8/7 as wide as tall, derived: the VDP draws 342 dots in the 228 T-states of a line, 5,369,318 dots a second, a 480i picture's square pixels are sampled at 12 3/11 MHz, so a dot drawn at half that rate, 6,136,364 a second, is square, and 6,136,364 over 5,369,318 is 8/7; `console.NTSC_PIXEL_ASPECT` computes it | MacDonald, as above, for 342 dots a line; [Wikipedia, Pixel aspect ratio](https://en.wikipedia.org/wiki/Pixel_aspect_ratio) for the 12 3/11 MHz square-pixel rate. No Sega document gives a pixel clock |
 | Line interrupt | counter reloaded on lines 193 to 261, so it never fires in the vertical blank | same |
 | Safe start window for a blank copy | V counter at or above `C0` and below `E0` | settled on hardware by a sibling project's vertical-blank copy |
@@ -288,12 +299,17 @@ Rules that follow:
   inside the guarded block too. Sega's documentation gives the same floor for
   VRAM, CRAM and registers, and the documented figure binds, so every pair in
   `src/replay.s` and `src/vdp.s` is padded with `nop` to 30.
-- `tools/tests/test_osd_on_z80.py`, `tools/tests/test_diag_on_z80.py`,
-  `tools/tests/test_transport_on_z80.py` and
-  `tools/tests/test_seek_on_z80.py` run the built position overlay,
-  diagnostics, transport and seek on a Z80 against the VDP model in
-  `tools/tests/z80vdp.py` and read back the palette, the glyph pixels and the
-  sprite table they wrote.
+- A palette write belongs in the vertical blank, whoever makes it. The menu's
+  four colours wait for it in `panel_inks`, and
+  `tools/tests/test_television_on_z80.py` records the raster line of every
+  palette write while a film plays with its menu, on NTSC and PAL.
+- `tools/tests/filmz80.py` puts a baked film into the built ROM and plays it on
+  a simulated console, buttons included; `tools/tests/screenz80.py` reads the
+  menu back from its name table. The menu, diagnostics, watch, television and
+  example tests all stand on those two. The timing of one field is part of
+  what they check: work between two chunks costs samples of sound, and
+  `pacing.PLAYER_CYCLES` and `MENU_PLAYER_CYCLES` are the time the baker
+  leaves for it.
 - `tools/tests/test_replay_on_z80.py` runs the built replay on a Z80 with the
   V counter held at chosen lines. With the guard in place no palette byte and
   no flip reaches the VDP outside the window; with its branches patched out
@@ -400,17 +416,19 @@ Each of these has been settled on hardware by another project, and each applies 
   program intended to run until the console is switched off.
 - `fmv_assert_fail()` in `src/assert.c` runs `for (;;)`. An assertion failure is
   a deliberate halt, and returning from it would defeat its purpose.
-- The fault branch of `main()` waits on red with `for (;;)`. A corrupt stream
-  has no way back to a film, and the red screen is how a viewer tells a fault
-  from a hang.
 - `mvloop` in `src/replay.s` runs until the stream ends the chunk. Every pass
   consumes at least one byte, any byte the player does not know ends it with
   `FMV_CHUNK_BAD`, and the baker ends every chunk inside the field's budget,
   so the stream is the bound.
-- `wait_for_resume()` and `wait_for_wake()` in `src/main.c` wait, one vertical
-  blank per pass, for the viewer to resume from a pause or to play again after
-  a stop. A viewer may leave the console paused or stopped indefinitely, and
-  no bound would mean anything to them.
+- `stop_on_fault()` in `src/main.c` waits on red with `for (;;)`. A corrupt
+  stream has no way back to a film, and the red screen is how a viewer tells a
+  fault from a hang.
+- `fmv_watch_wake()` in `src/watch.c` waits, one vertical blank per pass, for
+  the viewer to play again after a stop, and `watch_once()` does the same while
+  the film is paused. A viewer may leave the console stopped or paused
+  indefinitely, and no bound would mean anything to them.
+- `fmv_watch()` and `fmv_play_bare()` play the film again for as long as the
+  caller asked for a loop. Each pass is bounded by the film.
 
 - `mvline`, `mvpoll` and `mvidle` in `src/replay.s` wait for a raster line, a
   sample period or the vertical blank. The V counter and the frame interrupt
@@ -423,19 +441,24 @@ saying why.
 ### Recorded exceptions to rules 6 and 9
 
 - `movie_cursor`, `movie_bank`, `movie_kind`, `movie_last_bank`,
-  `movie_voice_port` and `movie_defers` in `src/mediaplayer.c` are globals shared with `src/replay.s`, because the
+  `movie_voice_port` and `movie_defers` in `src/fmv.c` are globals shared with `src/replay.s`, because the
   replay is assembly and reads and writes them by symbol. Nothing else
   touches them.
 - The mapper register at `0xFFFF` is written through a cast `volatile`
-  pointer in `fmv_movie_start` and by `ld (0xFFFF), a` in `src/replay.s`.
+  pointer in `src/fmv.c` and by `ld (0xFFFF), a` in `src/replay.s`.
   That address is the hardware register, so no other form reaches it.
+- `FMV_HELD_FILM` and `FMV_HELD_MASK` in `include/fmv/held.h` are fixed
+  addresses in work RAM, `$D000` to `$DDFF`: the name table rows behind the
+  menu, and one byte a row that tells the replay a row is held. The replay
+  writes a held row there instead of to the VDP, by address arithmetic, so the
+  place is part of the player's design and not the linker's choice.
 
 ### A corrupt stream stops the player
 
 The replay accepts only the run kinds the baker emits. Any other byte, and a
 bank marker past the film's last bank, sets `FMV_CHUNK_BAD` without writing
-anything or moving the cursor. `play_once` then returns `FMV_OUTCOME_FAULT`,
-and the player resets the screen, turns it red and waits. An exit waits on
+anything or moving the cursor. `fmv_faulted` is then true, `fmv_play` returns
+`FMV_CORRUPT`, and the cartridge resets the screen, turns it red and waits. An exit waits on
 black, so a fault on a console reads as a fault rather than as a hang. Without it, a
 stale byte from an older stream was decoded as commands and wrote garbage to
 VRAM and the mapper. The replay oracle refuses the same streams by name.
@@ -457,6 +480,8 @@ Makefile            host target delegates to Docker; in-container target does th
 include/fmv/        public headers, one per module
 src/                implementation, one file per module
 src/sms/, src/gg/   what differs per console: target.inc, fmv_target.h, pause.c
+src/bare/, src/quiet/  what a bundle builds instead of the menu, or of the sound writes
+examples/cutscene/  a game built from an emitted bundle
 tools/smsggmedia/     the baker, one module per stage
 tools/scripts/      one-shot helpers: fetch the clips, time the listings, check a ROM header, the ROM gate
 tools/tests/        the encoder suite, including the multi-clip gate
@@ -471,9 +496,10 @@ specs/              design notes, not committed
 ## Build commands
 
 ```
-make rom        build the ROM at build/smsggmedia.sms; TARGET=gg builds build/smsggmedia.gg
+make rom        build the ROM at build/smsggmedia.sms from build/film/sms; TARGET=gg builds build/smsggmedia.gg from build/film/gg
 make analyse    static analysis of both consoles' builds, must exit 0
 make timing     VDP write spacing in the built listings, after make rom; TARGET=gg for the Game Gear
+make example    the example game, from the bundle in build/bundle; FMV_MENU=yes and FMV_AUDIO=no switch parts
 make hooks      install the pre-commit hook: format, lint, types and tests, plus
                 both ROMs, analyse, both timings and the Z80 tests when the player changes
 make shell      interactive shell inside the toolchain image
@@ -695,102 +721,83 @@ seen to reject it.
 The shipping cartridge now fills the raster and has no bands at all. The guard
 still matters, because the library half places a smaller picture.
 
+## The menu and the diagnostics
+
+The menu is the Neo Geo's, part for part: a lighter top edge, a seek bar with
+end caps, an orange fill and a white knob, a panel row, a text row with the
+play or pause sign, MUTE when the sound is off and the elapsed and total time,
+then a panel row. It spans the screen, 32 columns on the Master System and the
+20 the Game Gear shows, `FMV_MENU_*` in each `fmv_target.h`. The diagnostics
+are nine rows at the top.
+
+- **It is written into the film's own name tables**, both of them, and the
+  picture behind it is kept in work RAM. `src/panel.c` holds the rows it wants
+  shown, `src/held.c` the film's rows, and the replay sends a run for a held
+  row to RAM instead of the VDP. Hiding a row writes the film's row back, so
+  the film goes on under the menu and nothing is redrawn from the stream.
+- **It costs time between two chunks.** `fmv_menu_work` runs only while enough
+  raster lines are left: 40 for composing, `FMV_MENU_LINES`, and 32 for one
+  step of the panel, `FMV_PANEL_LINES`. A step takes up to 28 lines, measured
+  on both simulated consoles. With a smaller margin a step crosses into the
+  next blank and the film loses a field. Measure both again after any change
+  to `src/panel.c`, `src/menu.c` or `src/diag.c`.
+- **It is off by default**, owner's instruction of 2026-10-17: `--menu` turns
+  it and the diagnostics on and prints a warning, because its four colours,
+  panel, white, orange and grey, are the last four entries of the second
+  palette, 28 to 31, kept out of the film. The baker writes the choice into
+  the film, and the player reads it when it opens one.
+- The colours come from `fmvcore.font.MENU_COLOURS`, converted to each
+  console's lattice by `smsggmedia.menu`, and both `fmv_target.h` files carry
+  the same values, held equal by a test. The art is
+  `include/fmv/menuart.h`, generated from the core's glyphs by
+  `tools/scripts/menu_art.py`; a test fails when the committed header differs.
+
 ## What is not done
 
-**The player ran on hardware on 2026-10-17.** The owner ran the current build
-on a Japanese Master System and on a Game Gear with an IPS replacement screen,
-both through an Everdrive, and reported no defect so far. The Japanese Master
-System carries the first video chip, 315-5124, so nothing here has run on the
-Master System 2's chip, which drops palette writes that come too fast. An IPS
-panel does not blend or smear as the original Game Gear LCD does. That covers every player change listed here before it: the replay's
-refusal of run kind `0x03`, the backdrop on an assertion halt, the cursor
-assertion below `0xC000`, the sound run written to the PSG 34 T-states apart,
-pause on the Pause NMI, the position bar and diagnostics, deferred-field
-counting, seek on Left and Right, muting, the overlay drawn during play with its
-play, pause and mute glyph, Down for the diagnostics, the resumable stop on
-button 2, and the black and white sprite entries the replay writes while the
-overlay is up. The report did not itemise each check, so a defect found later
-on any of them goes back on this list with what was seen.
+**The player last ran on hardware on 2026-10-17.** The owner ran that build on
+a Japanese Master System and on a Game Gear with an IPS replacement screen,
+both through an Everdrive, and reported no defect. The Japanese Master System
+carries the first video chip, 315-5124, so nothing here has run on the Master
+System 2's chip, which drops palette writes that come too fast. An IPS panel
+does not blend or smear as the original Game Gear LCD does.
 
-Sample playback has never run on a console. It is a new transfer loop with a
-PSG write between blocks of picture, a routine that plays samples after the
-picture, a mute that writes to port `$C0`, and tone periods of 1. Watch for
-shredded tiles, and listen for clicks at a jump, a pause and Up. The menu
-now uploads only the text tiles that changed and does nothing while hidden,
-which has not run on a console either. [`tools/scripts/render_psg.py`](tools/scripts/render_psg.py) plays a bake's samples through a model of the chip for a first listen; the verdict stays with a console. The dither stays on by
-default on both consoles, under the owner's rule of 2026-11-02 that every
-default is the best picture. The PSG now falls silent with the screen when a film ends,
-stops or faults; before, the last note sounded on over the black or red
-screen. That change to `src/main.c` and `src/screen.c` has not run on a
-console yet, and neither has the screen reset, palette and display writes
-moving from SMSlib to `src/vdp.s`. The next change to `src/replay.s`, the transfer loop or the
-overlay's VDP writes is unverified again until it runs on a console.
+Nothing below has run on a console since, and each is unverified until it has:
 
-Since that run the overlay became the family's menu, owner's instruction of
-2026-10-17: the Neo Geo player's panel, as alike in function and look as eight
-sprites a line allow. It is 64 by 40 pixels, five rows of eight sprites at
-sprite y 127 to 159 and x 96 to 159, inside the Game Gear's visible window,
-lines 24 to 167 and columns 48 to 207: a grey top edge, a seek bar with end
-caps, an orange fill and a white knob that moves a cell at a time as the Neo
-Geo's does, a panel row, a text row with the play or pause glyph, MUTE when
-sound is off and the elapsed and total time, then a panel row. The Neo Geo
-draws the same parts across its 40-column text layer; the Master System has
-no text layer and draws eight sprites a line, so the panel is 64 pixels wide,
-its text uses the 3 by 5 glyphs two to a tile, and the clock shows one
-minute digit below ten minutes. The diagnostics rows moved above it, to
-sprite y 103 and 115. None of this has run on a console.
+- **Sampled sound.** A PSG write between blocks of picture, a routine that
+  plays samples after the picture, a mute that writes to port `$C0`, and tone
+  periods of 1. Watch for shredded tiles, and listen for clicks at a jump, a
+  pause and Up.
+  [`tools/scripts/render_psg.py`](tools/scripts/render_psg.py) plays a bake's
+  samples through a model of the chip for a first listen; the verdict stays
+  with a console.
+- **The menu and the diagnostics in the name tables.** They read video memory
+  back through the data port, which no build before them did, and the replay
+  has a new branch for a held row. Watch the picture behind the menu when it
+  goes.
+- **The playback loop and the controls**: pause, 1, a held Left or Right, stop
+  and play again.
+- **PAL.** `--region pal` has never met a 50 Hz console.
+- **The screen reset, palette and display writes** in `src/vdp.s`, which used
+  to go through SMSlib.
+- **The Game Gear build in its own mode**, `--target gg`. It compiles the same
+  player with `TARGET_GG`, links `SMSlib_GG.lib` and writes header region
+  `0x7C`. Its closing run copies 64 palette bytes, two an entry through the
+  Game Gear's latch, inside the same guard. Play it with sound, press Start to
+  pause and again to resume, and watch for shredded tiles and wrong colours.
 
-The menu is off by default, owner's instruction of 2026-10-17: `--menu`
-turns it and the diagnostics on and prints a warning, because its four
-colours, panel, white, orange and grey, are the last four entries of the
-sprite palette, 28 to 31, kept out of the film. With `--menu` every palette
-the film loads carries them, so the menu never recolours the film and the
-film has 28 colours a frame instead of 32; without it the film keeps all 32
-and the player draws nothing over the picture. The baker writes
-`MOVIE_MENU` into the header, and the player reads it through a `const
-volatile` byte, so neither branch is dead code SDCC would refuse. The replay
-no longer writes ink bytes after the closing run either way. The colours come from
-`fmvcore.font.MENU_COLOURS`, the Neo Geo's own, converted to each console's
-lattice by `smsggmedia.menu`, and `src/sms/fmv_target.h` and
-`src/gg/fmv_target.h` carry the same values, held equal by a test. The panel's
-art is `include/fmv/menuart.h`, generated from the core's glyph art by
-`tools/scripts/menu_art.py`; a test fails when the committed header differs.
-
-The Game Gear build, `--target gg` and `make rom TARGET=gg`, has run only in
-mednafen's Game Gear module. It compiles the same player with `TARGET_GG`,
-links `SMSlib_GG.lib` and writes header region `0x7C`. Its closing run copies
-64 CRAM bytes, two an entry through the Game Gear's latch, with the same 16
-T-state `outi` copy inside the same V counter guard; `make timing TARGET=gg`
-walks its listings in `build/gg`. Start, bit 7 of port `$00`, pauses instead of the
-Pause NMI. None of this is verified until it runs on the Game Gear in its own
-mode: play with sound, press Start to pause and again to resume, and watch for
-shredded tiles and wrong colours.
-
-The Game Gear build plays the same samples in mono: it writes `$FF` to port
-`$06` whenever it silences the PSG, which sends every channel to both sides.
-Three channels carry one wave, so they cannot be split between two ears. The
-Master System build never writes that port: on a Master System an even port
-below `$40` is the memory control register.
+The Game Gear build plays the samples in mono: it writes `$FF` to port `$06`
+whenever it silences the PSG, which sends every channel to both sides. Three
+channels carry one wave, so they cannot be split between two ears. The Master
+System build never writes that port: on a Master System an even port below
+`$40` is the memory control register.
 
 Start pausing on a Game Gear rests on the SMS Power Start Button page, which
 says that in Master System mode the Start button acts identically to the
 Pause button, and on the Mark III software reference, which wires Pause to
 the Z80 NMI. No Sega document in hand states it for the Game Gear.
 
-The pause overlay lives in VRAM no picture reaches. The back name table spans
-0x3000 to 0x36FF for 28 rows, the display shows 24, and nothing writes the
-last four rows, so 0x3600 to 0x37FF holds 16 patterns, sprite tiles 176 to
-191 with the sprite patterns at 0x2000. The front table's last four rows,
-0x3E00 to 0x3EFF, give 8 more, sprite tiles 240 to 247, and the 64 bytes of
-the sprite attribute table the VDP never reads, 0x3F40 to 0x3F7F, give 2,
-sprite tiles 250 and 251; MacDonald's VDP document lays the table out as Y
-at 0x00 to 0x3F and X and pattern at 0x80 to 0xFF, and SMSlib writes only
-those. The menu's text takes 176 to 183 and its art 184 to 190; the
-diagnostics take 191, 240 to 243, 245 to 247, 250 and 251; and 244 is the
-blank tile a hidden overlay's sprites point at, so the diagnostics after them
-stay in the sprite list. The screen reset fills the name table rows with the
-idle cell, which draws as a one-pixel column, so the overlay clears 244 before
-it places its sprites.
+The dither stays on by default on both consoles, under the owner's rule of
+2026-11-02 that every default is the best picture.
 
 The owner has a Game Gear with an Everdrive, which runs Master System ROMs, and
 that is the hardware path available. What it can and cannot settle is in

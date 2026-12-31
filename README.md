@@ -36,9 +36,9 @@ English | [日本語](README.ja.md) | [简体中文](README.zh-Hans.md) | [繁�
 
 ```bash
 uv --project tools run python -m smsggmedia.cartridge ~/Movies/my-film.mkv --duration 5
-# build/smsggmedia.sms
+# build/my-film.sms
 uv --project tools run python -m smsggmedia.cartridge ~/Movies/my-film.mkv --duration 5 --target gg
-# build/smsggmedia.gg
+# build/my-film.gg
 ```
 
 ---
@@ -76,12 +76,12 @@ and the controls.
 | Picture | 256x192, the whole raster. A source of another shape is cropped to fill it |
 | Z80 replay loop | Working. Pattern and name runs at 30 cycles a byte against Sega's documented floor of 29; the palette and name table flip at 16 inside a V counter guard in the vertical blank. Held by a build gate and by running the built replay on a Z80 |
 | Sound | The film's own sound as 7.8 kHz samples through the volumes of the PSG's three tone channels. `--silent` leaves it out. Not yet run on a console |
-| Subtitles | A SubRip `.srt` named with `--subtitles`, or one beside the source under the same name, is burned into the bottom of the picture in the family's 8x8 font, white on a black edge, at most two lines of 32 columns |
-| Controls | Plays on a loop. With `--menu`, off by default because it keeps 4 of the film's 32 colours, a menu drawn like the Neo Geo player's, a dark panel with a seek bar and knob, the play or pause glyph, MUTE when sound is off and the elapsed and total time, shows for about three seconds at the start and after any press of Up, Down, Left, Right or button 1, then gets out of the picture's way; while paused it stays up. Button 1 restarts. Button 2 stops on a black screen, and button 1, button 2 or Pause then plays from the beginning. Pause, or Start on a Game Gear, pauses and resumes. With `--menu`, Down shows and hides the diagnostics at any time, and button 1 does too while paused: frame over total frames, the cartridge bank, and how many fields were deferred because the vertical blank was missed. Up turns sound off and on at once. Left and Right jump to the seek points the baker places every 10 seconds, `--seek-every` to change; a jump shows about a quarter of a second of black while the point's picture loads. A corrupt stream stops on a red one |
-| Field rate | Paced for NTSC, 59.92 fields a second, which the Game Gear also runs at. The player draws one chunk a field, so a 50 Hz PAL console plays the same stream at about five sixths of its intended speed. Nothing here has been checked on a PAL console |
+| Subtitles | A SubRip `.srt` named with `--subtitles`, or one beside the source under the same name, burned into the bottom of the picture in the family's 8x8 font, white letters with a black edge, at most two lines of 32 columns, 20 on a Game Gear. A longer one is shown in parts, never cut |
+| Controls | The transport in [Running it](#running-it): play, pause, jump, travel, mute, stop and start over, with or without the menu. `--menu`, off by default because it keeps 4 of the film's 32 colours, adds the menu, which shows for three seconds after any press, and the diagnostics. A corrupt stream stops on a red screen |
+| Field rate | 59.92 fields a second by default, which every Game Gear also runs at. `--region pal` bakes for a 50 Hz Master System, 49.70 fields a second of 313 lines, so the film keeps its speed there. A cartridge baked for the other rate plays at the wrong speed. PAL has run only in this repository's simulated console |
 | Game Gear | `--target gg` builds a native Game Gear cartridge: the 160x144 panel as 20 by 18 cells, palettes fitted from 4096 colours, and Start to pause. It plays in mednafen's Game Gear mode, and its capture matches the replay oracle pixel for pixel. It has not run on a Game Gear in its own mode yet |
 | Regression set | Six clips of different kinds baked on every test run, once for the Master System and once for the Game Gear |
-| Hardware run | Done on 2026-10-17 on a Master System and a Game Gear, with no defect seen. The figures here still come from an emulator or a listing |
+| Hardware run | Done on 2026-10-17 on a Master System and a Game Gear, with no defect seen. The sampled sound, the menu, the controls and PAL came later and have not run on a console |
 
 ## What every player does
 
@@ -100,18 +100,19 @@ feature a console cannot carry says "Not possible" with the hardware reason.
 | Palettes refit as the film changes | Yes, per scene | Yes, per frame, kept while they still fit | Yes, per frame, from 4096 colours |
 | Sound with no added hardware | Yes, ADPCM-B on the YM2610 | Yes, 7.8 kHz samples through the PSG's three tone volumes | Yes, 7.8 kHz samples through the PSG's three tone volumes, in mono |
 | A silent build that gives sound's room to the picture | Yes, `--silent`. Sound has its own ROM, so leaving it out frees no picture room | Yes, `--silent` | Yes, `--silent` |
-| Subtitles from a SubRip file | Yes | Yes, burned into the picture, so they cannot be switched off | Yes, burned into the picture, so they cannot be switched off |
-| Play and pause | Yes | Yes. Pause on the console, Start on a Game Gear | Yes, Start |
-| Fast forward and rewind | Yes, forward at 2x, 5x and 10x | Not possible: moving one frame already takes up to 54,000 of a field's 59,736 T-states, so the replay cannot move two; Left and Right jump between seek points instead | Not possible, for the Master System's reason: one frame takes up to 54,000 of a field's 59,736 T-states |
+| Subtitles from a SubRip file | Yes, white letters with a black edge. A subtitle too long for two lines is shown in parts, never cut | Yes, the same letters burned into the picture, so they cannot be switched off. A subtitle too long for two lines is shown in parts, never cut | Yes, the same letters burned into the picture, so they cannot be switched off. A subtitle too long for two lines is shown in parts, never cut |
+| Play and pause | Yes, A. Every other button works while paused, and a jump plays on | Yes, Pause on the console. Every other button works while paused, and a jump plays on | Yes, Start. Every other button works while paused, and a jump plays on |
+| Fast forward and rewind | Yes, forward at 2x, 5x and 10x | Hold Left or Right to travel from seek point to seek point. Showing every frame faster is not possible: moving one frame already takes up to 54,000 of a field's 59,736 T-states, so the replay cannot move two | Hold Left or Right to travel from seek point to seek point. Showing every frame faster is not possible, for the Master System's reason |
 | Seek | Yes, C and D jump between points 10 seconds apart, `--seek-every` to change | Yes, Left and Right jump between points 10 seconds apart, `--seek-every` to change | Yes, Left and Right jump between points 10 seconds apart, `--seek-every` to change |
-| A position bar with elapsed and total time | Yes, for three seconds after any press | Yes, with `--menu`, for three seconds after any press, and while paused. Off by default: it keeps 4 of the film's 32 colours | Yes, with `--menu`, for three seconds after any press, and while paused. Off by default: it keeps 4 of the film's 32 colours |
-| Restart and stop | Yes | Yes | Yes |
+| A position bar with elapsed and total time | Yes, for three seconds after any press, paused or not | Yes, with `--menu`, for three seconds after any press, paused or not. Off by default: it keeps 4 of the film's 32 colours | Yes, with `--menu`, for three seconds after any press, paused or not. Off by default: it keeps 4 of the film's 32 colours |
+| Restart and stop | Yes. B while the film plays starts it again, and Start stops it | Yes. 1 while the film plays starts it again, and 2 stops it | Yes. 1 while the film plays starts it again, and 2 stops it |
 | Sound on and off | Yes | Yes, Up | Yes, Up |
 | The film loops at the end | Yes | Yes | Yes |
 | A diagnostics overlay | Yes, Select | Yes, Down, with `--menu` | Yes, Down, with `--menu` |
 | A fault screen for a corrupt stream | Yes | Yes | Yes |
-| A film inside your own game | Yes, `--bundle` emits a drop-in library | Yes, `--bundle` emits a drop-in library and `examples/cutscene` builds a game from it | Yes, `--bundle` with `--target gg` emits a Game Gear library |
-| A preview of what the console will draw | Yes, a video, or four frames beside their source | Yes, a video, or four frames beside their source | Yes, a video, or four frames beside their source |
+| A film inside your own game | Yes, `--bundle` emits a drop-in library with the film's subtitles and, as an option, the menu. `examples/cutscene` builds a game from it | Yes, `--bundle` emits a drop-in library with the film's subtitles and, as an option, the menu. `examples/cutscene` builds a game from it | Yes, `--bundle` with `--target gg` emits a Game Gear library with the same parts |
+| A preview of what the console will draw | Yes, a video with the sound as the console plays it, or four frames beside their source | Yes, a video with the sound as the console plays it, or four frames beside their source | Yes, a video with the sound as the console plays it, or four frames beside their source |
+| An estimate before baking, and a search for the window that fits best | Yes, `neogeomedia.plan` and `neogeomedia.scout` | Yes, `smsggmedia.plan` and `smsggmedia.scout` | Yes, `smsggmedia.plan` and `smsggmedia.scout` |
 | A write-timing gate on every build | Yes | Yes | Yes |
 | A regression set of films baked on every test run | Yes, six films | Yes, six films | Yes, the same six films baked into the Game Gear window |
 | Run on the original hardware | Yes, AES and MVS | Yes, a Master System and a Game Gear | Planned: the Master System cartridge has run on a Game Gear, the native one has not yet |
@@ -173,7 +174,7 @@ no sample channel, so each of its three tone channels is set to a period of
 one, which holds its output steady, and its volume register becomes the
 output level. Three voices together reach far more levels than one: in a
 model of the chip they came out about 7 dB cleaner. The baker limits the
-soundtrack to 3.5 kHz, evens out its loudness, and searches for the sequence
+soundtrack to 3.5 kHz and searches for the sequence
 of volume writes whose sum follows it most closely.
 
 The replay writes one sample about every two raster lines, 7.8 kHz, between
@@ -185,13 +186,16 @@ KB of ROM a second and some of each field.
 
 A film that overruns the cartridge first halves the sample rate, before the
 picture loses a frame; `--silent` leaves sound out and gives its room and time
-back to the picture. The bake report names the rate. With `--menu`, drawing
-the menu costs about 7% of the sound while it is up, and nothing while it is
-hidden. A Game Gear plays the
-same samples in mono on both sides of the headphones.
+back to the picture. The bake report names the rate. The menu costs about 2%
+of the samples while it is up, on both consoles of the simulated player. A Game
+Gear plays the same samples in mono on both sides of the headphones.
+
+`--condition`, on by default, evens out the film's loudness first, because a
+quiet film would use only a few of the chip's 16 volume steps and lose its
+detail between them.
 
 This sound has not run on a console yet. To hear a bake before it does,
-`uv --project tools run python tools/scripts/render_psg.py assets/movie.bin --out film.wav`
+`uv --project tools run python tools/scripts/render_psg.py build/film/sms/assets/movie.bin --out film.wav`
 plays the stream's samples through a model of the SN76489, at the moments the
 replay writes them. It is a model, so the console's own speaker stays the
 verdict.
@@ -233,13 +237,14 @@ Every figure here carries its source in [AGENTS.md](AGENTS.md).
 | VRAM | 16 KB, 512 patterns of 32 bytes | The dictionary cannot be resident. Patterns are paged in while the film plays, and the second name table leaves 383 slots for the film |
 | VDP data port, active display | 29 T-states between writes | Pattern and name runs go out at 30 T-states a byte |
 | VDP data port, blanking | 16 T-states between writes | Only the guarded closing run, palettes and the name table flip, uses it |
-| Colours | 64, in two palettes of 16 | A cell of 8x8 pixels draws from one palette, so a cell has 16 colours; the second palette keeps its last 4 for the menu, so the film has 28 |
+| Colours | 64, in two palettes of 16 | A cell of 8x8 pixels draws from one palette, so a cell has 16 colours. With `--menu` the second palette keeps its last 4, and the film has 28 |
 | Colours, Game Gear | 4096, in two palettes of 16, two bytes an entry | The closing run carries 64 palette bytes instead of 32, inside the same guarded vertical-blank copy |
 | Screen, Game Gear | 160x144, the centre of the 256x192 raster | The film is 20 by 18 cells, so a field moves fewer cells |
 | PSG samples | One volume write about every two lines, at least 34 T-states from the last | Kinds `0x09` to `0x0D` carry them between blocks of picture and after it |
 | Field rate, NTSC | 59.9227 Hz, 228 T-states a line, 262 lines | One chunk of the stream a field |
+| Field rate, PAL | 49.7014 Hz, 228 T-states a line, 313 lines | `--region pal` gives each field a fifth more room, and fewer fields a second |
 | Cartridge | 64 banks of 16 KB through the Sega mapper, two of them code | The baker's ceiling today is 62 banks of film |
-| Work RAM | 8 KB at `$C000`, mirrored at `$E000` | The mapper registers live in the mirror |
+| Work RAM | 8 KB at `$C000`, mirrored at `$E000` | The mapper registers live in the mirror. A `--menu` film uses `$D000` to `$DDFF` for the picture behind the menu |
 
 ## Quick start
 
@@ -267,31 +272,80 @@ git submodule update --init   # in a clone made without the flag
 
 ### Make a cartridge
 
-Bake a film from any video file and build the ROM in one command.
-`--bake-only` stops after the bake, before the ROM build:
-
 ```bash
-uv --project tools run python -m smsggmedia.cartridge input.mp4 --start 300 --duration 5 \
-    --preview build/preview.png
-make timing     # VDP write spacing, read out of the assembler's own listing; TARGET=gg for the Game Gear
+uv --project tools run python -m smsggmedia.cartridge ~/Movies/my-film.mkv --start 300 --duration 15
 ```
 
-`--preview` writes four frames from across the film as the console will draw
-them, each beside its source, so a bake can be judged without an emulator.
-Given a `.mp4`, it writes a video of every field the console draws instead, enlarged eight times with every pixel kept sharp, in a form every phone and computer plays; a `.mkv` is lossless at the console's size.
-The report in `build/report.json` names `cells_merged`, the cells that showed
-a merged tile instead of their own, and `most_merged_frames`, the frames that
-lost the most, so a poor result can be traced to the frames that caused it.
-`frames_unshown_at_end` counts the decoded frames at the end of the film that
-the clock passed before a slot was free for them.
+That measures the source, settles the frame rate, the denoise and the reuse, bakes the film, builds the ROM, and leaves a `.sms` in `build/`. `--target gg` leaves a `.gg` for the Game Gear instead. Add subtitles with `--subtitles ~/Movies/my-film.srt`, or leave the flag off and a `.srt` sitting beside the source under the same name is picked up on its own.
+
+#### What you get
+
+| Path | What it is |
+|:-----|:-----------|
+| `build/my-film.sms` or `build/my-film.gg` | The cartridge, named after the film. This is the file a flash cartridge or an emulator loads |
+| `build/film/sms/` or `build/film/gg/` | The baked film, one folder for each console, kept so the ROM can be rebuilt without re-baking |
+
+#### Common flags
+
+| Flag | Use |
+|:-----|:----|
+| `--target gg` | Build for the Game Gear. Default: `sms`, the Master System |
+| `--region pal` | Build for a 50 Hz Master System. Default: `ntsc` |
+| `--start 90 --duration 15` | Take fifteen seconds starting at 1:30 rather than the whole file. A start past the film's end is refused, and a duration past it bakes to the end and says so |
+| `--subtitles PATH` | A SubRip `.srt`. Default: one beside the source under the same name |
+| `--seek-every 10` | Seconds between the points Left and Right jump to |
+| `--menu` | Draw the menu and the diagnostics. They keep 4 of the film's 32 colours. Default: off |
+| `--fps 12` | Pictures a second. Default: `auto`, the fastest rate the film's typical frame can keep |
+| `--rows 18 --columns 24` | A smaller picture, in 8-pixel cells, centred on black. Default: the whole screen |
+| `--dither 0.5` | Dot strength from 0 to 1. Default: 1, full strength; 0 draws every pixel in its nearest colour |
+| `--denoise 1`, `--reuse 0.004` | A denoise strength, and how far a tile may differ from one already in video memory and still reuse it. Default for both: `auto`, measured on the film |
+| `--silent` | Leave sound out and give its room and time to the picture |
+| `--condition off` | Keep the film's own loudness. Default: `on` |
+| `--max-banks 32` | 16 KB banks the film may take. Default: 62, all of them |
+| `--output PATH` | The cartridge to write. Default: the film's name, in the build folder |
+| `--build-dir DIR` | Put everything somewhere other than `build/` |
+| `--bake-only` | Stop before the ROM build |
+| `--bundle DIR` | A folder to write a drop-in copy of the player library and this film into. `--base-bank` sets its first bank in your game |
+| `--preview out.mp4` | Also render what the console will show, with its sound, enlarged with every pixel kept sharp, in a form every phone and computer plays. A `.mkv` is lossless at the console's size, and a `.png` holds four frames beside their source instead |
+| `--report PATH` | Write the bake's figures as JSON |
+| `--cache PATH` | A file that remembers the settings measured for each film and window, so baking it again skips the search |
+
+The command ends with a short summary: the window baked, the picture, the settings, the sound, the error, the room used and the files written. It also says when it cropped black bars, deinterlaced, picked up a subtitle file on its own, or split a subtitle too long for two lines into consecutive ones.
+
+It exits 0 when done, 2 for a request it cannot carry out, 3 for a film that does not fit, 4 for a console limit broken, and 5 for a tool that failed.
+
+In the report, `cells_merged` counts the cells that showed a merged tile instead of their own, and `most_merged_frames` names the frames that lost the most, so a poor result can be traced to the frames that caused it. `frames_unshown_at_end` counts the decoded frames at the end of the film that the clock passed before a slot was free for them.
+
+`python -m smsggmedia.plan ~/Movies/my-film.mkv` estimates how much of a film fits at each frame rate and bakes nothing. To pick the part of a long film that suits a cartridge best, `python -m smsggmedia.scout ~/Movies/my-film.mkv --duration 15` samples it and lists the windows that look best and fit. `python tools/scripts/make_demos.py` makes this README's demos from a film.
 
 ### Running it
 
-On hardware, copy `build/smsggmedia.sms`, or `build/smsggmedia.gg` for a Game Gear, to a flash cartridge. Under an
-emulator, run it windowed, never fullscreen:
+On hardware, copy `build/my-film.sms`, or `build/my-film.gg` for a Game Gear, to a flash cartridge and load it like any other title.
+
+The film starts playing on its own, and plays again when it ends:
+
+| What it does | Master System | Game Gear |
+|:-------------|:--------------|:----------|
+| Pause and play | Pause on the console | Start |
+| Play at normal speed. Pressed while the film already does, play from the beginning | 1 | 1 |
+| Jump to the seek point before or after | Left, Right | Left, Right |
+| Travel fast, back and forward | Hold Left, Right | Hold Left, Right |
+| Sound on and off | Up | Up |
+| Subtitles on and off | Burned into the picture | Burned into the picture |
+| The diagnostics overlay | Down | Down |
+| Stop on a black screen | 2 | 2 |
+| Play again after a stop, from the beginning | Pause, 1, 2 | Start, 1, 2 |
+
+Every button works while the film is paused, and a jump or 1 plays on from there. A held direction moves one seek point every half second. Seek points are 10 seconds apart by default, and a jump shows about a quarter of a second of black while the point's picture loads.
+
+With `--menu` the menu shows on any press and steps out of the picture three seconds later, paused or not: a panel across the bottom of the screen with a seek bar, the play or pause sign, MUTE when the sound is off, and the elapsed and total time. Down shows and hides the diagnostics at the top. Without `--menu` the buttons do the same, except Down, and nothing is drawn.
+
+A corrupt stream stops the film on a red screen rather than drawing garbage. Any other plain colour means the player broke one of its own checks.
+
+Under an emulator, run it windowed, never full screen:
 
 ```bash
-mednafen -video.fs 0 -sound 0 build/smsggmedia.sms
+mednafen -video.fs 0 -sound 0 build/my-film.sms
 ```
 
 ### Toolchain
@@ -302,7 +356,7 @@ and archive SHA-256, and the base image by digest. The build runs as the
 calling user.
 
 ```bash
-make rom        # build/smsggmedia.sms
+make rom        # build/smsggmedia.sms, from the film in build/film/sms; TARGET=gg for the Game Gear
 make analyse    # cppcheck at exhaustive level, must exit 0
 make shell      # a shell inside the toolchain image
 make clean
@@ -310,15 +364,43 @@ make clean
 
 ### A film inside your own game
 
-`--bundle DIR` writes a drop-in folder for your own devkitSMS game: the
-player library as source, the film, an `fmv.mk` fragment and a guide written
-against the film you baked. [`examples/cutscene/`](examples/cutscene) is a game
-built from one, with `make example`.
+The player is a library, and the baker emits it as a folder you drop into a devkitSMS project. Everything ships as source.
 
 ```bash
-uv --project tools run python -m smsggmedia.cartridge my-film.mp4 --bundle build/bundle
-make example
+uv --project tools run python -m smsggmedia.cartridge my-film.mp4 --duration 5 --bake-only --bundle game/fmv
 ```
+
+That writes `game/fmv/` holding the library source, the baked film, a `.mk` fragment and a guide written against the film you just baked. Include the fragment from your `Makefile` and call it:
+
+```c
+#include "fmv/fmv.h"
+#include "movie.h"
+
+const fmv_options options = fmv_defaults();
+
+switch (fmv_play(&movie, &options)) {
+case FMV_FINISHED: break;
+case FMV_SKIPPED:  break;
+case FMV_CORRUPT:  break;
+}
+redraw_my_game();
+```
+
+`fmv_play` blocks until the film ends or the player skips it with 1, 2 or Pause, and gives the console back with the screen black and the sound off. `options.skip_pad` picks the buttons, `options.audio` and `options.loop` turn the sound off and the film into a loop. A button already held when the film starts does not skip it. Underneath are `fmv_open`, `fmv_start`, `fmv_tick`, `fmv_pause`, `fmv_resume`, `fmv_seek`, `fmv_set_audio` and `fmv_close` for a caller that wants to drive its own loop.
+
+**The menu is an option.** Bake with `--menu`, build with `FMV_MENU=yes`, set `options.menu` to 1, and `fmv_play` gives the viewer the cartridge's whole transport and menu, with 2 leaving the film. **So is the sound.** `FMV_AUDIO=no` builds a library that never touches the PSG, so your own music can go on.
+
+#### What it takes, and what it leaves you
+
+| Resource | The film takes | Yours |
+|---|---|---|
+| Video memory | All of it while the film plays | All of it again when the film ends; reload your graphics |
+| Cartridge banks | As many as the film needs, from `--base-bank`, through the mapper's window at `$8000` | The other banks, and the first 32 KB |
+| Work RAM | `$D000` to `$DDFF`, only for a film baked with `--menu` | The rest |
+| PSG | The three tone channels, unless built with `FMV_AUDIO=no` | The noise channel, muted when the film starts |
+| Time | Every field. About 850 T-states are left between two ticks | Longer work skips samples of sound and never slows the picture |
+
+[`examples/cutscene/`](examples/cutscene) is a game that plays a film and carries on, built from an emitted folder. `make example` builds it from `build/bundle` in the toolchain image, and `FMV_MENU=yes` adds the menu. A test plays the built game on the simulated console, with and without the menu, on both consoles.
 
 ## Quality
 
@@ -513,7 +595,6 @@ no remaining caller has since been deleted; the measurement is the record.
 - **Unsharp mask**: Dominated. Sharpen at 0.8 costs 2,692 bytes for 0.00678, while reuse 0.006 costs 2,664 for 0.00653
 - **Palette entries from the whole 64-colour lattice**: Identical entries on all 180 fits. The frame is already quantised onto that lattice, so the medoid and the projected centroid converge
 - **Chroma weight from 1.0 to 0.25**: Exactly flat
-- **Dithering in linear light**: Shipped on the Master System on 2026-10-18. An earlier attempt was kept off when its sheet turned the cartoon's trees orange-red, and each blurred metric then favoured the dither done in its own space. The blur on Oklab values turned out to be the wrong judge: it scored grey blocks of a stale scene above a correct fade to black. Placing a value between its two nearest levels by its share of light, judged with the blur on light, cut block-mean light error 22% to 72% on the six regression clips, and the sheets keep the cartoon's trees olive and its suits dark. The Game Gear keeps the code value: within noise there, and one sheet lost a colour
 - **An 8x8 Bayer matrix, or an 8x8 blue-noise mask**: Level on the cartoon and worse on game footage, 0.0424 and 0.0431 against 0.0412
 - **An exact palette fit, packing each cell's colours into the two palettes**: Applied on 42 of 143 cartoon frames and 1 of 99 game frames, and worse on the cartoon, 0.0265 against 0.0258 with 43 banks against 37
 - **Guarding the kept palettes so no cell gets worse than under a fresh fit**: Kept fewer frames and lost most of the gain: game footage 0.0376 against 0.0365 unguarded, with more badly-off cells, 129 against 122
@@ -530,6 +611,7 @@ no remaining caller has since been deleted; the measurement is the record.
 
 ### Kept
 
+- **Dithering in linear light**: On the Master System since 2026-10-18. An earlier attempt was kept off when its sheet turned the cartoon's trees orange-red, and each blurred metric then favoured the dither done in its own space. The blur on Oklab values turned out to be the wrong judge: it scored grey blocks of a stale scene above a correct fade to black. Placing a value between its two nearest levels by its share of light, judged with the blur on light, cut block-mean light error 22% to 72% on the six regression clips, and the sheets keep the cartoon's trees olive and its suits dark. The Game Gear keeps the code value: within noise there, and one sheet lost a colour
 - **Whole-frame writing, measured at the old 26-cycle loop**: 9.10 to 20.35 fps, the largest single win
 - **Resident reuse**: 4.07 to 15.77 fps at lower error
 - **Cartoon rather than live-action source**: 44% lower error
@@ -598,10 +680,11 @@ replay oracle: a console run shows the picture holds, and measures nothing.
 | Replay oracle | The baker's model of the stream replays to the picture the encoder meant, to five decimals |
 | mednafen capture | A frame captured from mednafen matches the replay oracle pixel for pixel, so the oracle stands for the screen |
 | `make timing`, `make timing TARGET=gg` | Every VDP write pair in each console's compiled player clears 29 T-states, or 16 inside the guarded vertical-blank copy, walking every listing as one program |
+| `test_watch_on_z80.py`, `test_transport_on_z80.py` | Both built cartridges are played with their buttons on a simulated console: pause, start over, jump, travel, stop, play again, the end of the film and a corrupt one |
+| `test_menu_on_z80.py`, `test_diag_on_z80.py` | The menu and the diagnostics are read back from the simulated screen, cell by cell, while the film plays under them |
+| `test_television_on_z80.py` | A film keeps real time, misses no field, writes palettes only in the vertical blank and keeps its sample rate on an NTSC Master System, a PAL one and a Game Gear |
+| `test_example_on_z80.py` | The example game plays its film, skips it and carries on, on both consoles, with and without the menu |
 | `test_seek_on_z80.py` | The built player picks the right seek point for Left and Right, and a jump puts the replay at that point's bank and offset |
-| `test_diag_on_z80.py` | The built diagnostics run on a Z80 against a VDP model, and write the frame, bank and deferred-field rows after the position overlay's sprites |
-| `test_osd_on_z80.py` | The built position overlay runs on a Z80 against a VDP model, writes the elapsed and total time, the bar, the state glyph and its palette where the sprites read them, and spreads its work over fields without passing the frame interrupt |
-| `test_transport_on_z80.py` | The built transport decides on a Z80 which press does what, how long the overlay stays up, and what wakes a stopped player |
 | `test_replay_on_z80.py`, `test_gg_build.py` | The built replay of each console runs on a Z80 with the V counter held at chosen lines, and no palette byte or flip reaches the VDP outside the window, 32 bytes on the Master System and 64 on the Game Gear |
 | `test_screen_on_z80.py` | Putting either built console at rest, at boot and whenever a film ends, stops or faults, attenuates every PSG channel and clears the screen |
 | `test_sound_on_z80.py`, `test_samples_on_z80.py`, `test_rest_on_z80.py` | Each built cartridge plays a film's samples on a Z80 with no gap over eight lines, and Up, pause, button 2, a jump and a corrupt stream leave it silent |
@@ -616,7 +699,8 @@ with an Everdrive, and saw no defect. The two consoles settle different things:
 | Claim | Master System | Game Gear |
 |---|---|---|
 | VDP write spacing in the transfer loop | Yes | Yes: the same VDP core at the same clock |
-| The overlay and diagnostics drawn during play | Yes | Yes: their writes go through the same paced paths |
+| The menu and diagnostics | Not yet: the run had an older menu, drawn with sprites | Not yet, for the same reason |
+| Playback on a 50 Hz console | Not yet | A Game Gear has no 50 Hz mode |
 | Sound from the PSG | Not yet: the run came before sampled sound | Not yet: the run came before sampled sound |
 | Colour | Yes | No: the Game Gear remaps the palette onto its own |
 | The screen edges | Yes | No: in Master System mode it shows only the centre 160x144 |
@@ -638,7 +722,7 @@ numbers look.
 | [`tools/scripts/`](tools/scripts) | Fetch the regression films, check write timing, check a cartridge header, run the ROM gate, compare a capture |
 | [`tools/tests/`](tools/tests) | The encoder suite, including the multi-clip gate and the Z80 replay |
 | [`fmv-core-python/`](https://github.com/gufranco/fmv-core-python) | Submodule: the family's shared baker and measurement code |
-| [`readme/`](readme) | The demo GIF |
+| [`readme/`](readme) | The demo GIFs |
 | `media/clips/` | Fetched films, ignored, never committed |
 | `build/` | Generated, never committed |
 
@@ -707,25 +791,31 @@ credit and licence is in [`tools/clips.manifest.json`](tools/clips.manifest.json
 
 ### Stability
 
-Before 1.0 nothing is promised, and a minor version may break any of these.
-They are the surfaces that will be promised from 1.0:
+From 2.0 these are a promise. Anything that would break them is a major version.
 
 | Surface | Promise |
 |:--------|:--------|
 | `python -m smsggmedia.cartridge <source>` | The one command. Its flags keep their names and meanings |
-| `--bundle DIR` | Emits a drop-in folder whose shape keeps its names: `DIR/src/`, `DIR/include/fmv/`, `DIR/movie/`, `DIR/fmv.mk`, `DIR/target.mk`, `DIR/README.md` |
-| `build/smsggmedia.sms` | Where the cartridge lands, and what it is called |
-| Exit codes | 0 on success, and non-zero on failure |
+| `python -m smsggmedia.plan <source>` | Prints what fits as an estimate and bakes nothing |
+| `python -m smsggmedia.cartridge <source> --bundle DIR` | Emits a drop-in folder. Its shape keeps its names: `DIR/src/`, `DIR/include/fmv/`, `DIR/movie/`, `DIR/fmv.mk`, `DIR/target.mk`, `DIR/README.md` |
+| `build/<film>.sms` and `build/<film>.gg` | Where the cartridge lands, and what it is called |
+| Exit codes | 0 done, 2 a request it cannot carry out, 3 a film that does not fit, 4 a console limit broken, 5 a tool that failed |
 
-The C library surface is the headers in [`include/fmv/`](include/fmv).
-Everything under [`src/`](src) is internal and moves without notice.
+The C library surface is [`fmv.h`](include/fmv/fmv.h):
+
+| Promised | Not promised |
+|:---------|:-------------|
+| `fmv_defaults`, `fmv_play` | The layout of `fmv_movie`. It is declared so the baker's header can fill it in, not so a caller can read it |
+| `fmv_open`, `fmv_start`, `fmv_tick`, `fmv_pause`, `fmv_resume`, `fmv_seek`, `fmv_set_audio`, `fmv_close` | Every other header in [`include/fmv/`](include/fmv), and everything under [`src/`](src) |
+| `fmv_ended`, `fmv_faulted`, `fmv_position` | The defines in the generated `movie.h`, which describe one bake rather than an interface |
+| The fields of `fmv_options`, and their defaults | |
+| The `fmv.mk` variables a project sets or reads: `FMV_FIRST_BANK`, `FMV_BUILD`, `FMV_AUDIO`, `FMV_MENU`, `FMV_OBJECTS`, `FMV_ASSET_HDR`, `FMV_BANK_FLAGS`, `FMV_BANK_RELS`, `FMV_SMSLIB_LIB` | |
+
+An emitted folder carries the library source it was baked against, and a film baked by one major or minor version refuses to compile with the library of another, naming both. The numbers a bake reports in its `--report` file are measurements rather than an interface.
 
 ### Versioning
 
-This project follows [Semantic Versioning](https://semver.org/). A release is
-cut by hand from the release workflow, and its version is derived from commit
-subjects. None has been published yet, so [`RELEASES.md`](RELEASES.md) is
-empty.
+This project follows [Semantic Versioning](https://semver.org/). Every release is tagged and the version is derived from commit subjects. See [releases](https://github.com/gufranco/smsgg-media-player/releases) and [`RELEASES.md`](RELEASES.md).
 
 ## FAQ
 
@@ -756,9 +846,10 @@ mode it shows only the centre 160x144 of the picture and remaps the palette.
 <summary><strong>Does it play on a PAL console?</strong></summary>
 <br>
 
-It is paced for NTSC, 59.92 fields a second. The player draws one chunk a
-field, so a 50 Hz console plays the same stream at about five sixths of its
-intended speed. Nothing here has been checked on a PAL console.
+Yes, when it is baked for one. `--region pal` paces the film for 49.70 fields a
+second and fits it to the shape a PAL television shows, so it keeps its speed
+and its proportions. A cartridge baked without the flag plays about a sixth too
+slow there. PAL has run only on this repository's simulated console so far.
 
 </details>
 

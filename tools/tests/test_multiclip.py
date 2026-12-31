@@ -15,6 +15,7 @@ from smsggmedia import (
     flags,
     limits,
     rate,
+    region,
     replay,
     schedule,
     stream,
@@ -35,7 +36,7 @@ def system(request) -> target.Target:
 
 @pytest.fixture(scope="module")
 def geometry(system) -> bake.Geometry:
-    return cartridge.geometry_for(system.columns, system.rows)
+    return cartridge.geometry_for(system.columns, system.rows, system=system)
 
 
 def ceilings(clip: clips.Clip, system: target.Target) -> tuple[float, float]:
@@ -88,7 +89,7 @@ def baked(clip: clips.Clip, geometry: bake.Geometry, system: target.Target):
     verdict = clips.verify(path, clip)
     assert verdict.ok, verdict.diagnosis
 
-    args = flags.build_parser().parse_args(shipping_argv(clip, path, system=system))
+    args = flags.settle(flags.build_parser().parse_args(shipping_argv(clip, path, system=system)))
     settled = dials.settle_dials(args, geometry=geometry, wanted=clip.duration)
     baked = film.bake_film(args, geometry=geometry, settled=settled)
     assert baked.decoded, f"{clip.key} decoded to nothing"
@@ -249,11 +250,11 @@ class TestEveryClip:
         lags = bakes.lags[key]
         longest = max(len(chunks) for chunks in paced)
         fps = clips.by_key(key).fps
-        rounding = schedule.field_of(1, fps=fps) / 2
+        rounding = schedule.field_of(1, fps=fps, field_hz=region.NTSC.field_hz) / 2
         slot = rate.fields_for(fps)
 
         # Act
-        worst = max(lags) * limits.NTSC_FIELD_HZ
+        worst = max(lags) * region.NTSC.field_hz
 
         # Assert
         assert worst <= longest - slot + 1 + rounding
@@ -360,7 +361,7 @@ def error_at(path: Path, clip: clips.Clip, geometry: bake.Geometry, dial: dials.
         "--reuse",
         str(dial.reuse),
     ]
-    args = flags.build_parser().parse_args(argv)
+    args = flags.settle(flags.build_parser().parse_args(argv))
     settled = dials.settle_dials(args, geometry=geometry, wanted=clip.duration)
     return film.bake_film(args, geometry=geometry, settled=settled).encoded.error
 
@@ -368,7 +369,7 @@ def error_at(path: Path, clip: clips.Clip, geometry: bake.Geometry, dial: dials.
 def search_against_record(
     clip: clips.Clip, path: Path, geometry: bake.Geometry
 ) -> tuple[dials.Dials, float, float]:
-    args = flags.build_parser().parse_args(shipping_argv(clip, path, measured=True))
+    args = flags.settle(flags.build_parser().parse_args(shipping_argv(clip, path, measured=True)))
     found = dials.settle_dials(args, geometry=geometry, wanted=clip.duration)
     recorded = dials.Dials(fps=clip.fps, denoise=clip.denoise, reuse=clip.reuse)
     if found == recorded:
@@ -380,7 +381,9 @@ def search_against_record(
 @pytest.mark.parametrize("key", KEYS)
 def test_the_recorded_dials_are_still_as_good_as_what_the_search_finds(key):
     # Arrange
-    geometry = cartridge.geometry_for(limits.DEFAULT_COLUMNS, limits.DEFAULT_ROWS)
+    geometry = cartridge.geometry_for(
+        limits.DEFAULT_COLUMNS, limits.DEFAULT_ROWS, system=target.MASTER_SYSTEM
+    )
     clip = clips.by_key(key)
     path = clips.resolve(clip)
     if path is None:

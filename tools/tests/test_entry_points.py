@@ -17,6 +17,7 @@ ENTRY_POINTS = (
     "tools/scripts/render_psg.py",
     "tools/scripts/trace_vdp.py",
     "tools/smsggmedia/cartridge.py",
+    "tools/smsggmedia/plan.py",
     "tools/smsggmedia/scout.py",
 )
 

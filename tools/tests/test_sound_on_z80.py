@@ -1,16 +1,12 @@
 from __future__ import annotations
 
-from pathlib import Path
-
+import filmz80
 import numpy as np
 import pytest
 from consolez80 import BUTTON_2, FIELD, LEFT, UP, Console, Heard, forked, playing, sounded_film
-from z80vdp import CYCLES_PER_LINE, load, load_gg
+from z80vdp import CYCLES_PER_LINE
 
-BUILD = Path(__file__).resolve().parents[2] / "build"
-LISTED = {"sms": BUILD / "main.sym", "gg": BUILD / "gg" / "main.sym"}
-SYMBOL_FIELDS = 4
-CODE_AREA = "0"
+MENU_BYTE = 17
 MOST_LINES_APART = 8
 MOST_GAP = MOST_LINES_APART * CYCLES_PER_LINE
 MENU_DRAWN_FIELDS = 30
@@ -27,9 +23,8 @@ def system(request) -> str:
 
 @pytest.fixture(scope="module")
 def built(system) -> tuple[bytes, int]:
-    rom, names = load_gg() if system == "gg" else load()
-    offsets = module_offsets(LISTED[system])
-    return rom, names["_main"] - offsets["_main"] + offsets["_movie_menu"]
+    place = filmz80.shelf(system)
+    return place.rom, place.movie_at + MENU_BYTE
 
 
 @pytest.fixture(scope="module")
@@ -45,13 +40,6 @@ def started(rom) -> Console:
 @pytest.fixture
 def console(started) -> Console:
     return forked(started)
-
-
-def module_offsets(listing: Path) -> dict[str, int]:
-    rows = [line.split() for line in listing.read_text().splitlines()]
-    return {
-        row[1]: int(row[2], 16) for row in rows if len(row) == SYMBOL_FIELDS and row[0] == CODE_AREA
-    }
 
 
 def with_menu(built: tuple[bytes, int], *, on: bool) -> bytes:
@@ -138,7 +126,7 @@ class TestAFilmWithSound:
 
 @pytest.fixture(scope="module")
 def menued(built) -> Console:
-    console = playing(with_menu(built, on=True), sounded_film())
+    console = playing(with_menu(built, on=True), sounded_film(menu=True))
     console.play(MENU_DRAWN_FIELDS)
     return console
 

@@ -1,12 +1,17 @@
 FMV_CALLER_GOAL := $(.DEFAULT_GOAL)
-FMV_DIR ?= fmv
+FMV_DIR := $(patsubst %/,%,$(dir $(lastword $(MAKEFILE_LIST))))
 FMV_BUILD ?= build/fmv
-FMV_FIRST_BANK ?= 2
+FMV_AUDIO ?= yes
+FMV_MENU ?= no
 include $(FMV_DIR)/target.mk
 FMV_TARGET_FLAGS := $(if $(filter gg,$(FMV_TARGET)),-DTARGET_GG)
 FMV_SMSLIB_LIB := $(if $(filter gg,$(FMV_TARGET)),SMSlib_GG.lib,SMSlib.lib)
-FMV_C_SOURCES := mediaplayer screen assert seek
-FMV_ASM_SOURCES := replay psg vdp vdpcopy
+FMV_C_SOURCES := fmv play held screen assert seek pause watch \
+    $(if $(filter yes,$(FMV_MENU)),transport menu diag panel)
+FMV_ASM_SOURCES := replay psg vdp vdpcopy \
+    $(if $(filter yes,$(FMV_MENU)),budget)
+FMV_SOUND_DIR := $(FMV_DIR)/src$(if $(filter no,$(FMV_AUDIO)),/quiet)
+FMV_WATCH_DIR := $(FMV_DIR)/src$(if $(filter no,$(FMV_MENU)),/bare)
 FMV_OBJECTS := $(FMV_C_SOURCES:%=$(FMV_BUILD)/%.rel) $(FMV_ASM_SOURCES:%=$(FMV_BUILD)/%.rel)
 FMV_ASSETS := $(FMV_BUILD)/assets
 FMV_ASSET_HDR := $(FMV_ASSETS)/assets.h
@@ -22,6 +27,14 @@ $(FMV_ASSET_HDR): $(FMV_DIR)/movie/assets/movie.bin
 $(FMV_BUILD)/%.rel: $(FMV_DIR)/src/%.c $(FMV_DIR)/src/fmv_target.h $(FMV_ASSET_HDR)
 	mkdir -p $(FMV_BUILD)
 	sdcc $(FMV_SDCC_FLAGS) -c $< -o $@
+
+$(FMV_BUILD)/watch.rel: $(FMV_WATCH_DIR)/watch.c $(FMV_DIR)/src/fmv_target.h $(FMV_ASSET_HDR)
+	mkdir -p $(FMV_BUILD)
+	sdcc $(FMV_SDCC_FLAGS) -c $< -o $@
+
+$(FMV_BUILD)/psg.rel: $(FMV_SOUND_DIR)/psg.s $(FMV_DIR)/src/target.inc
+	mkdir -p $(FMV_BUILD)
+	sdasz80 -l -I$(FMV_DIR)/src -o $@ $<
 
 $(FMV_BUILD)/%.rel: $(FMV_DIR)/src/%.s $(FMV_DIR)/src/target.inc
 	mkdir -p $(FMV_BUILD)

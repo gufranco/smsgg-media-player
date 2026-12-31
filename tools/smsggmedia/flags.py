@@ -6,11 +6,17 @@ from typing import Final
 
 from fmvcore import arguments, ffmpeg
 from fmvcore.arguments import AUTO
+from fmvcore.request import BadRequestError
 from fmvcore.traits import PLAIN
 
-from smsggmedia import bake, limits, pacing, target
+from smsggmedia import bake, captions, limits, pacing, region, target
 
 SEEK_EVERY_SECONDS: Final = 10.0
+ON: Final = "on"
+OFF: Final = "off"
+LOWEST_BUDGET: Final = limits.CLOSE_RESERVE * 2
+HIGHEST_BUDGET: Final = limits.most_budget(target.in_region(target.MASTER_SYSTEM, "pal"))
+LAST_BANK: Final = limits.CARTRIDGE_BANKS - 1
 
 
 def add_picture_flags(parser: argparse.ArgumentParser) -> None:
@@ -42,8 +48,9 @@ def add_picture_flags(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--max-banks",
         type=arguments.count(low=1, high=limits.DEFAULT_MAX_BANKS, name="--max-banks"),
-        default=limits.DEFAULT_MAX_BANKS,
-        help=f"16 KB banks the film may fill. Default: {limits.DEFAULT_MAX_BANKS}",
+        default=None,
+        help="16 KB banks the film may fill. Default: every bank from --base-bank to the "
+        f"end of the cartridge, {limits.DEFAULT_MAX_BANKS} unless --base-bank moves it",
     )
     add_size_flags(parser)
 
@@ -55,6 +62,13 @@ def add_size_flags(parser: argparse.ArgumentParser) -> None:
         default=target.DEFAULT,
         help=f"the console to build for: {', '.join(sorted(target.TARGETS))}. "
         f"Default: {target.DEFAULT.name}",
+    )
+    parser.add_argument(
+        "--region",
+        choices=sorted(region.REGIONS),
+        default=region.NTSC.name,
+        help="the Master System's television standard: ntsc draws 59.92 fields a second, "
+        f"pal 49.70. Default: {region.NTSC.name}",
     )
     parser.add_argument(
         "--columns",
@@ -75,6 +89,37 @@ def picture_size(args: argparse.Namespace) -> tuple[int, int]:
     columns = args.columns if args.columns is not None else system.columns
     rows = args.rows if args.rows is not None else system.rows
     return columns, rows
+
+
+def settle(args: argparse.Namespace) -> argparse.Namespace:
+    try:
+        system = target.in_region(args.target, args.region)
+    except ValueError as error:
+        raise BadRequestError(str(error)) from error
+    room = limits.CARTRIDGE_BANKS - first_bank(args)
+    budget = limits.field_budget(system) if args.budget is None else args.budget
+    _check_budget(budget, system=system)
+    wanted = {
+        "target": system,
+        "max_banks": room if args.max_banks is None else min(args.max_banks, room),
+        "budget": budget,
+    }
+    return argparse.Namespace(**{**vars(args), **wanted})
+
+
+def first_bank(args: argparse.Namespace) -> int:
+    chosen: int | None = getattr(args, "base_bank", None)
+    return limits.CODE_BANKS if chosen is None else chosen
+
+
+def _check_budget(budget: int, *, system: target.Target) -> None:
+    floor, most = limits.budget_floor(system), limits.most_budget(system)
+    if not floor <= budget <= most:
+        msg = (
+            f"--budget {budget} is outside {floor} to {most}, "
+            f"what one field of this {system.console} can use"
+        )
+        raise BadRequestError(msg)
 
 
 def _named_target(name: str) -> target.Target:
@@ -104,7 +149,7 @@ def add_window_flags(parser: argparse.ArgumentParser) -> None:
 def add_dial_flags(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--fps",
-        type=arguments.number_or_auto(low=0.1, high=limits.NTSC_FIELD_HZ, name="--fps"),
+        type=arguments.number_or_auto(low=0.1, high=limits.MAX_FIELD_HZ, name="--fps"),
         default=AUTO,
         help="a frame rate, or auto to measure it on the film. Default: auto",
     )
@@ -126,12 +171,10 @@ def add_dial_flags(parser: argparse.ArgumentParser) -> None:
 def add_stream_flags(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--budget",
-        type=arguments.count(
-            low=limits.CLOSE_RESERVE * 2, high=limits.MEASURED_FIELD_BUDGET, name="--budget"
-        ),
-        default=limits.DEFAULT_BUDGET,
-        help=f"bytes the player may write to video memory in one field. "
-        f"Default: {limits.DEFAULT_BUDGET}",
+        type=arguments.count(low=LOWEST_BUDGET, high=HIGHEST_BUDGET, name="--budget"),
+        default=None,
+        help="bytes the player may write to video memory in one field. "
+        f"Default: {limits.DEFAULT_BUDGET}, and more on --region pal, whose fields are longer",
     )
     parser.add_argument(
         "--no-pace",
@@ -151,6 +194,13 @@ def add_stream_flags(parser: argparse.ArgumentParser) -> None:
         help="leave sound out and give its room and its share of each field to the picture",
     )
     parser.add_argument(
+        "--condition",
+        choices=(ON, OFF),
+        default=ON,
+        help="even out the loudness before the sound is cut to the PSG's 4 bits. "
+        f"Default: {ON}, because a quiet film loses more to rounding",
+    )
+    parser.add_argument(
         "--seek-every",
         type=arguments.number(
             low=limits.FIELD_SECONDS, high=limits.MAX_SOURCE_SECONDS, name="--seek-every"
@@ -162,22 +212,42 @@ def add_stream_flags(parser: argparse.ArgumentParser) -> None:
 
 def add_output_flags(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
-        "--assets",
+        "--build-dir",
         type=Path,
-        default=Path("assets"),
-        help="where the baked film goes for the ROM build. Default: assets",
+        default=Path("build"),
+        help="where the baked film and the cartridge go. Default: build",
     )
     parser.add_argument(
-        "--generated",
+        "--output",
         type=Path,
-        default=Path("build/generated"),
-        help="where the header describing the film goes. Default: build/generated",
+        default=None,
+        help="the cartridge to write. Default: the film's name, in --build-dir",
+    )
+    parser.add_argument(
+        "--cache",
+        type=Path,
+        default=None,
+        help="a file that remembers the settings measured for each film and window, "
+        "so that baking it again skips the search",
     )
     parser.add_argument(
         "--report",
         type=Path,
-        default=Path("build/report.json"),
-        help="where the bake report goes. Default: build/report.json",
+        default=None,
+        help="a .json file to write every figure of the bake to",
+    )
+    parser.add_argument(
+        "--preview",
+        type=Path,
+        default=None,
+        help="a .mp4 or .mkv of every field the console draws, with its sound, "
+        "or a .png of four frames",
+    )
+
+
+def add_library_flags(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--bake-only", action="store_true", help="stop after the bake, before the ROM build"
     )
     parser.add_argument(
         "--bundle",
@@ -186,16 +256,17 @@ def add_output_flags(parser: argparse.ArgumentParser) -> None:
         help="a folder to write a drop-in copy of the player library and this film into",
     )
     parser.add_argument(
-        "--preview",
-        type=Path,
+        "--base-bank",
+        type=arguments.count(low=limits.CODE_BANKS, high=LAST_BANK, name="--base-bank"),
         default=None,
-        help="a .mp4 for every field the console draws, or a .png for four frames",
+        help="the first 16 KB bank the film takes in your game, with --bundle. "
+        f"Default: {limits.CODE_BANKS}",
     )
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="smsggmedia",
+        prog="smsggmedia.cartridge",
         description="Bake a movie and build the cartridge that plays it.",
     )
     parser.add_argument("source", type=Path, help="the video file to put on the cartridge")
@@ -210,8 +281,6 @@ def build_parser() -> argparse.ArgumentParser:
     add_stream_flags(parser)
     add_picture_flags(parser)
     add_output_flags(parser)
-    parser.add_argument(
-        "--bake-only", action="store_true", help="stop after the bake, before the ROM build"
-    )
-    parser.set_defaults(traits=PLAIN, cues=[])
+    add_library_flags(parser)
+    parser.set_defaults(traits=PLAIN, captions=captions.NONE)
     return parser

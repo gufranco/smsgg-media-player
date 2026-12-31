@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from fmvcore.testing import SEED
 
-from smsggmedia import captions, cartridge
+from smsggmedia import captions, cartridge, menu, target
 
 HEIGHT = 48
 WIDTH = 64
@@ -52,7 +52,7 @@ class TestBurn:
         frame = picture()
 
         # Act
-        burned = captions.burn(frame, "1")
+        burned = captions.burn(frame, ("1",))
 
         # Assert
         cell = burned[GLYPH_TOP : GLYPH_TOP + 8, GLYPH_LEFT : GLYPH_LEFT + 8]
@@ -64,7 +64,7 @@ class TestBurn:
         frame = picture()
 
         # Act
-        burned = captions.burn(frame, "1")
+        burned = captions.burn(frame, ("1",))
 
         # Assert
         assert burned[GLYPH_TOP + 1, GLYPH_LEFT + 2].tolist() == [0, 0, 0]
@@ -74,17 +74,17 @@ class TestBurn:
         frame = picture()
 
         # Act
-        burned = captions.burn(frame, "1")
+        burned = captions.burn(frame, ("1",))
 
         # Assert
         assert np.array_equal(burned[: GLYPH_TOP - 1], frame[: GLYPH_TOP - 1])
 
-    def test_a_long_line_wraps_onto_a_second_row_above_the_margin(self):
+    def test_two_lines_stack_above_the_margin(self):
         # Arrange
         frame = picture()
 
         # Act
-        burned = captions.burn(frame, "11111111 1")
+        burned = captions.burn(frame, ("11111111", "1"))
 
         # Assert
         second_row = burned[GLYPH_TOP : GLYPH_TOP + 8]
@@ -92,28 +92,28 @@ class TestBurn:
         assert (np.any(first_row == 255), np.any(second_row == 255)) == (True, True)
 
 
-class TestCaption:
-    def test_only_frames_inside_a_cue_carry_text(self):
+class TestCaptioned:
+    @pytest.mark.parametrize(("seconds", "changed"), [(10.0, False), (10.5, True), (11.0, False)])
+    def test_only_frames_inside_a_cue_carry_text(self, seconds, changed):
         # Arrange
-        frames = [picture(), picture(), picture()]
-        cues = [cue(10.5, 11.0, "1")]
+        frame = picture()
+        loaded = captions.Captions(cues=(cue(10.5, 11.0, "1"),))
 
         # Act
-        captioned = captions.caption(frames, cues, start=10.0, fps=2.0)
+        shown = captions.captioned(frame, loaded, seconds)
 
         # Assert
-        changed = [not np.array_equal(a, b) for a, b in zip(captioned, frames, strict=True)]
-        assert changed == [False, True, False]
+        assert np.array_equal(shown, frame) is not changed
 
-    def test_no_cues_leaves_the_frames_as_they_are(self):
+    def test_no_cues_leaves_the_frame_as_it_is(self):
         # Arrange
-        frames = [picture()]
+        frame = picture()
 
         # Act
-        captioned = captions.caption(frames, [], start=0.0, fps=2.0)
+        shown = captions.captioned(frame, captions.NONE, 0.0)
 
         # Assert
-        assert captioned is frames
+        assert shown is frame
 
 
 class TestLoad:
@@ -123,41 +123,78 @@ class TestLoad:
         path.write_text(srt("00:00:01,000", "00:00:02,000", "1"))
 
         # Act
-        cues = captions.load(path, tmp_path / "film.mp4")
+        loaded = captions.load(path, tmp_path / "film.mp4", width=WIDTH)
 
         # Assert
-        assert [(c.start, c.end, c.lines) for c in cues] == [(1.0, 2.0, ("1",))]
+        assert [(c.start, c.end, c.lines) for c in loaded.cues] == [(1.0, 2.0, ("1",))]
 
-    def test_a_file_beside_the_source_is_used_when_none_is_named(self, tmp_path):
+    def test_a_file_beside_the_source_is_used_and_named_when_none_is_given(self, tmp_path):
         # Arrange
-        (tmp_path / "film.srt").write_text(srt("00:00:03,000", "00:00:04,000", "1"))
+        beside = tmp_path / "film.srt"
+        beside.write_text(srt("00:00:03,000", "00:00:04,000", "1"))
 
         # Act
-        cues = captions.load(None, tmp_path / "film.mp4")
+        loaded = captions.load(None, tmp_path / "film.mp4", width=WIDTH)
 
         # Assert
-        assert [c.start for c in cues] == [3.0]
+        assert ([c.start for c in loaded.cues], loaded.sidecar) == ([3.0], beside)
 
     def test_no_file_anywhere_gives_no_cues(self, tmp_path):
         # Arrange
         source = tmp_path / "film.mp4"
 
         # Act
-        cues = captions.load(None, source)
+        loaded = captions.load(None, source, width=WIDTH)
 
         # Assert
-        assert cues == []
+        assert loaded == captions.NONE
 
-    def test_a_named_file_that_is_missing_is_refused(self, tmp_path):
+    def test_a_cue_longer_than_two_lines_is_split_and_keeps_every_word(self, tmp_path):
         # Arrange
-        path = tmp_path / "missing.srt"
+        words = "one two three four five six seven"
+        path = tmp_path / "long.srt"
+        path.write_text(srt("00:00:00,000", "00:00:04,000", words))
 
         # Act
-        with pytest.raises(FileNotFoundError) as refused:
-            captions.load(path, tmp_path / "film.mp4")
+        loaded = captions.load(path, tmp_path / "film.mp4", width=WIDTH)
 
         # Assert
-        assert str(refused.value) == f"subtitle file not found: {path}"
+        shown = [line for each in loaded.cues for line in each.lines]
+        assert (" ".join(shown), loaded.split) == (words, 1)
+        assert max(len(each.lines) for each in loaded.cues) == captions.MAX_LINES
+
+
+class TestTheMenuBelow:
+    @pytest.mark.parametrize("system", [target.MASTER_SYSTEM, target.GAME_GEAR])
+    def test_text_stands_above_the_panel_of_a_film_with_the_menu(self, system):
+        # Arrange
+        geometry = cartridge.geometry_for(system.columns, system.rows, system=system)
+
+        # Act
+        margin = captions.margin_for(geometry, system, has_menu=True)
+
+        # Assert
+        assert margin == menu.ROWS * 8 + captions.BOTTOM_MARGIN
+
+    def test_a_film_without_the_menu_keeps_its_text_at_the_bottom(self):
+        # Arrange
+        geometry = cartridge.geometry_for(32, 24, system=target.MASTER_SYSTEM)
+
+        # Act
+        margin = captions.margin_for(geometry, target.MASTER_SYSTEM, has_menu=False)
+
+        # Assert
+        assert margin == captions.BOTTOM_MARGIN
+
+    def test_a_picture_that_ends_above_the_panel_keeps_its_text_at_its_own_bottom(self):
+        # Arrange
+        geometry = cartridge.geometry_for(16, 8, system=target.MASTER_SYSTEM)
+
+        # Act
+        margin = captions.margin_for(geometry, target.MASTER_SYSTEM, has_menu=True)
+
+        # Assert
+        assert margin == captions.BOTTOM_MARGIN
 
 
 @pytest.mark.ffmpeg
@@ -167,11 +204,10 @@ class TestTheCartridgeCommand:
         argv = [str(clip), "--subtitles", str(tmp_path / "missing.srt")]
 
         # Act
-        with pytest.raises(SystemExit) as stopped:
-            cartridge.main(argv)
+        code = cartridge.main(argv)
 
         # Assert
-        assert (stopped.value.code, "subtitle file not found" in capsys.readouterr().err) == (
+        assert (code, "subtitle file not found" in capsys.readouterr().err) == (
             2,
             True,
         )

@@ -16,23 +16,27 @@ ROM          := build/$(ROM_NAME).$(TARGET)
 DOCKER_IMAGE := $(PROJECT)-toolchain
 DOCKER_USER  := $(shell id -u):$(shell id -g)
 EXAMPLE_FMV_DIR ?= ../../build/bundle
+FMV_AUDIO    ?= yes
+FMV_MENU     ?= no
+EXAMPLE_SWITCHES := FMV_AUDIO=$(FMV_AUDIO) FMV_MENU=$(FMV_MENU)
 
+BUILD_DIR    := build
 SRC_DIR      := src
 INC_DIR      := include
-ASSET_DIR    := assets
-BUILD_DIR    := build
-ASSET_OUT    := $(BUILD_DIR)/assets
-GEN_DIR      := $(BUILD_DIR)/generated
+FILM_DIR     ?= $(BUILD_DIR)/film/$(TARGET)
+FILM_MOUNT   := $(if $(filter /%,$(FILM_DIR)),$(FILM_DIR),$(CURDIR)/$(FILM_DIR))
+ASSET_DIR    := $(FILM_DIR)/assets
+FILM_HDR     := $(FILM_DIR)/movie.h
+ASSET_OUT    := $(TARGET_DIR)/assets
 ASSET_FILES  := $(wildcard $(ASSET_DIR)/*)
 ASSET_HDR    := $(ASSET_OUT)/assets.h
 HEADERS      := $(wildcard $(INC_DIR)/fmv/*.h)
-VERSION_HDR  := $(GEN_DIR)/version_numbers.h
 
 SDCC         := sdcc
 SDCC_STD     := --std-c23
 SDCC_ARCH    := -mz80 --sdcccall 1 --no-std-crt0 --data-loc 0xC000
 SDCC_WARN    := --Werror --max-allocs-per-node 50000
-SDCC_INC     := -I$(INC_DIR) -I$(SRC_DIR)/$(TARGET) -I$(GEN_DIR) -I$(SMSLIB)/src
+SDCC_INC     := -I$(INC_DIR) -I$(SRC_DIR)/$(TARGET) -I$(FILM_DIR) -I$(SMSLIB)/src
 SDCC_FLAGS   := $(SDCC_ARCH) $(SDCC_STD) $(SDCC_WARN) $(SDCC_INC) $(TARGET_FLAGS)
 
 CPPCHECK     := cppcheck --std=c23 --enable=warning,style,performance,portability \
@@ -62,25 +66,22 @@ $(TARGET_DIR)/.made: | $(BUILD_DIR)
 
 assets: $(ASSET_HDR)
 
-$(ASSET_HDR): $(ASSET_FILES) | $(BUILD_DIR)
+$(ASSET_HDR): $(ASSET_FILES) | $(TARGET_DIR)/.made
 	rm -rf $(ASSET_OUT)
 	mkdir -p $(ASSET_OUT)
-	cd $(ASSET_OUT) && assets2banks $(CURDIR)/$(ASSET_DIR) \
+	cd $(ASSET_OUT) && assets2banks $(abspath $(ASSET_DIR)) \
 	    --firstbank=2 --singleheader=assets.h --compile --allowsplitting
 
-$(VERSION_HDR): $(INC_DIR)/fmv/version.h
-	mkdir -p $(GEN_DIR)
-	awk -F'[".]' '/^#define FMV_VERSION "/ { printf "#define FMV_VERSION_MAJOR %du\n#define FMV_VERSION_MINOR %du\n", $$2, $$3; found = 1 } END { exit !found }' $< > $@.tmp
-	mv $@.tmp $@
-
-$(TARGET_DIR)/%.rel: $(SRC_DIR)/%.c $(ASSET_HDR) $(HEADERS) $(TARGET_HDR) $(VERSION_HDR) | $(TARGET_DIR)/.made
+$(TARGET_DIR)/%.rel: $(SRC_DIR)/%.c $(ASSET_HDR) $(HEADERS) $(TARGET_HDR) | $(TARGET_DIR)/.made
 	$(SDCC) $(SDCC_FLAGS) -I$(ASSET_OUT) -c $< -o $@
 
-$(TARGET_DIR)/%.rel: $(SRC_DIR)/$(TARGET)/%.c $(ASSET_HDR) $(HEADERS) $(TARGET_HDR) $(VERSION_HDR) | $(TARGET_DIR)/.made
+$(TARGET_DIR)/%.rel: $(SRC_DIR)/$(TARGET)/%.c $(ASSET_HDR) $(HEADERS) $(TARGET_HDR) | $(TARGET_DIR)/.made
 	$(SDCC) $(SDCC_FLAGS) -I$(ASSET_OUT) -c $< -o $@
 
 $(TARGET_DIR)/%.rel: $(SRC_DIR)/%.s $(SRC_DIR)/$(TARGET)/target.inc | $(TARGET_DIR)/.made
 	sdasz80 -l -I$(SRC_DIR)/$(TARGET) -o $@ $<
+
+$(TARGET_DIR)/main.rel: $(FILM_HDR)
 
 BANK_NUMS = $(shell ls $(ASSET_OUT)/bank*.rel 2>/dev/null \
                     | sed 's#.*/bank##; s#\.rel##' | sort -n)
@@ -100,7 +101,7 @@ timing:
 	@echo "timing runs on the host, not in the image: see the outer target"
 
 example:
-	$(MAKE) --no-print-directory -C examples/cutscene FMV_DIR=$(EXAMPLE_FMV_DIR)
+	$(MAKE) --no-print-directory -C examples/cutscene FMV_DIR=$(EXAMPLE_FMV_DIR) $(EXAMPLE_SWITCHES)
 
 analyse:
 	$(CPPCHECK) -I$(SRC_DIR)/sms $(SRC_DIR)/*.c $(SRC_DIR)/sms/*.c
@@ -119,8 +120,9 @@ image:
 	docker build --target toolchain -t $(DOCKER_IMAGE) .
 
 rom: image
-	docker run --rm --user $(DOCKER_USER) -e HOME=/tmp -v "$(CURDIR):/work" -w /work $(DOCKER_IMAGE) \
-	    make --no-print-directory rom TARGET=$(TARGET)
+	docker run --rm --user $(DOCKER_USER) -e HOME=/tmp -v "$(CURDIR):/work" \
+	    -v "$(FILM_MOUNT):/film:ro" -w /work $(DOCKER_IMAGE) \
+	    make --no-print-directory rom TARGET=$(TARGET) FILM_DIR=/film
 
 analyse: image
 	docker run --rm --user $(DOCKER_USER) -e HOME=/tmp -v "$(CURDIR):/work" -w /work $(DOCKER_IMAGE) \
@@ -131,7 +133,7 @@ timing:
 
 example: image
 	docker run --rm --user $(DOCKER_USER) -e HOME=/tmp -v "$(CURDIR):/work" -w /work $(DOCKER_IMAGE) \
-	    make --no-print-directory example EXAMPLE_FMV_DIR=$(EXAMPLE_FMV_DIR)
+	    make --no-print-directory example EXAMPLE_FMV_DIR=$(EXAMPLE_FMV_DIR) $(EXAMPLE_SWITCHES)
 
 hooks:
 	git config core.hooksPath .githooks

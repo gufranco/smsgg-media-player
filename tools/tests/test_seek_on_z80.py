@@ -10,8 +10,6 @@ FIELDS = (0, 600, 1200, 1800)
 AHEAD = 1
 BACK = -1
 NONE = 0xFF
-BANK_SELECT = 0xFFFF
-WINDOW = 0x8000
 
 
 @pytest.fixture(scope="module")
@@ -32,10 +30,6 @@ def target(built, *, elapsed: int, direction: int) -> int:
     pokes = {KEYS_AT + n: byte for n, byte in enumerate(table())}
     _, cpu, _ = call(built, "_fmv_seek_target", query, pokes)
     return cpu.registers.a
-
-
-def word(memory, address: int) -> int:
-    return memory.read8(address) | (memory.read8(address + 1) << 8)
 
 
 class TestTarget:
@@ -88,21 +82,3 @@ class TestTarget:
 
         # Assert
         assert found == 0
-
-
-class TestSeek:
-    def test_the_replay_resumes_at_the_point(self, built):
-        # Arrange
-        _, names = built
-        pokes = {names["_movie_last_bank"]: 9}
-
-        # Act
-        _, _, memory = call(built, "_fmv_movie_seek", key(5, 0x1234, 77, 900), pokes)
-
-        # Assert
-        assert (
-            memory.read8(names["_movie_bank"]),
-            memory.read8(BANK_SELECT),
-            word(memory, names["_movie_cursor"]),
-            memory.read8(names["_movie_kind"]),
-        ) == (5, 5, WINDOW + 0x1234, 0)

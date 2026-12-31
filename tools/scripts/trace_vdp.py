@@ -13,7 +13,7 @@ from typing import Final
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from smsggmedia import console, target
+from smsggmedia import region, target
 
 LUA: Final = Path(__file__).resolve().with_name("vdp_trace.lua")
 DRIVERS: Final = {target.MASTER_SYSTEM.name: "sg1000m3", target.GAME_GEAR.name: "gamegear"}
@@ -207,7 +207,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--target", choices=sorted(DRIVERS), default=target.MASTER_SYSTEM.name)
     args = parser.parse_args(argv)
     records = trace(args.rom, frames=args.frames, out=args.out, system=args.target)
-    found = check(records, clock=console.NTSC_CPU_HZ, first_frame=args.first_frame)
+    found = check(records, clock=region.NTSC.cpu_hz, first_frame=args.first_frame)
     return report(records, found)
 
 

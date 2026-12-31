@@ -2,100 +2,102 @@
 
 #include "SMSlib.h"
 #include "fmv/assert.h"
+#include "fmv/pause.h"
 
-#define TRANSPORT_MUTE_KEYS    PORT_A_KEY_UP
-#define TRANSPORT_DIAG_KEYS    PORT_A_KEY_DOWN
-#define TRANSPORT_BACK_KEYS    PORT_A_KEY_LEFT
-#define TRANSPORT_AHEAD_KEYS   PORT_A_KEY_RIGHT
-#define TRANSPORT_RESTART_KEYS PORT_A_KEY_1
-#define TRANSPORT_STOP_KEYS    PORT_A_KEY_2
-#define TRANSPORT_PAUSED_DIAG  (PORT_A_KEY_1 | PORT_A_KEY_DOWN)
-#define TRANSPORT_WAKE_KEYS    (PORT_A_KEY_1 | PORT_A_KEY_2)
-#define TRANSPORT_SHOW_KEYS    (PORT_A_KEY_UP | PORT_A_KEY_DOWN | PORT_A_KEY_LEFT \
-                                | PORT_A_KEY_RIGHT | PORT_A_KEY_1)
+#define TRANSPORT_PLAY_KEYS   PORT_A_KEY_1
+#define TRANSPORT_STOP_KEYS   PORT_A_KEY_2
+#define TRANSPORT_BACK_KEYS   PORT_A_KEY_LEFT
+#define TRANSPORT_AHEAD_KEYS  PORT_A_KEY_RIGHT
+#define TRANSPORT_SOUND_KEYS  PORT_A_KEY_UP
+#define TRANSPORT_DIAG_KEYS   PORT_A_KEY_DOWN
+#define TRANSPORT_TRAVEL_KEYS (TRANSPORT_BACK_KEYS | TRANSPORT_AHEAD_KEYS)
+#define TRANSPORT_WAKE_KEYS   (TRANSPORT_PLAY_KEYS | TRANSPORT_STOP_KEYS)
+#define TRANSPORT_BINDINGS    6u
 
-static u16 transport_keys(u16 pressed)
+typedef struct {
+    u16 keys;
+    u16 action;
+} transport_binding;
+
+static const transport_binding transport_bindings[TRANSPORT_BINDINGS] = {
+    {TRANSPORT_PLAY_KEYS, FMV_ACT_PLAY},   {TRANSPORT_STOP_KEYS, FMV_ACT_STOP},
+    {TRANSPORT_BACK_KEYS, FMV_ACT_BACK},   {TRANSPORT_AHEAD_KEYS, FMV_ACT_AHEAD},
+    {TRANSPORT_SOUND_KEYS, FMV_ACT_SOUND}, {TRANSPORT_DIAG_KEYS, FMV_ACT_DIAG},
+};
+
+static u16 transport_actions(u16 keys)
 {
     u16 actions = 0u;
+    u8 index;
 
-    if ((pressed & TRANSPORT_MUTE_KEYS) != 0u) {
-        actions |= FMV_ACT_MUTE;
-    }
-    if ((pressed & TRANSPORT_DIAG_KEYS) != 0u) {
-        actions |= FMV_ACT_DIAG;
-    }
-    if ((pressed & TRANSPORT_BACK_KEYS) != 0u) {
-        actions |= FMV_ACT_BACK;
-    }
-    if ((pressed & TRANSPORT_AHEAD_KEYS) != 0u) {
-        actions |= FMV_ACT_AHEAD;
-    }
-    if ((pressed & TRANSPORT_RESTART_KEYS) != 0u) {
-        actions |= FMV_ACT_RESTART;
-    }
-    if ((pressed & TRANSPORT_STOP_KEYS) != 0u) {
-        actions |= FMV_ACT_STOP;
+    static_assert(sizeof transport_bindings / sizeof transport_bindings[0] == TRANSPORT_BINDINGS,
+                  "every binding is written out");
+    for (index = 0u; index < TRANSPORT_BINDINGS; index++) {
+        if ((keys & transport_bindings[index].keys) != 0u) {
+            actions |= transport_bindings[index].action;
+        }
     }
     return actions;
 }
 
-static u16 transport_show(fmv_transport *transport)
+static u16 transport_travel(fmv_transport *transport)
 {
-    const u16 shown = transport->overlay_fields == 0u ? FMV_ACT_SHOW : FMV_ACT_REFRESH;
+    const u16 keys = (u16)(transport->held & TRANSPORT_TRAVEL_KEYS);
 
-    transport->overlay_fields = FMV_TRANSPORT_OVERLAY_FIELDS;
-    return shown;
-}
-
-static u16 transport_overlay(fmv_transport *transport)
-{
-    if ((transport->pressed & TRANSPORT_SHOW_KEYS) != 0u) {
-        return transport_show(transport);
-    }
-    if (transport->overlay_fields == 0u) {
+    if (keys == 0u || (transport->pressed & TRANSPORT_TRAVEL_KEYS) != 0u) {
+        transport->travel_fields = 0u;
         return 0u;
     }
-    transport->overlay_fields--;
-    return transport->overlay_fields == 0u ? FMV_ACT_HIDE : 0u;
-}
-
-static u16 transport_tick(fmv_transport *transport)
-{
-    transport->tick_fields++;
-    if (transport->tick_fields < FMV_TRANSPORT_TICK_FIELDS) {
+    transport->travel_fields++;
+    if (transport->travel_fields < FMV_TRANSPORT_TRAVEL_FIELDS) {
         return 0u;
     }
-    transport->tick_fields = 0u;
-    return FMV_ACT_TICK;
+    transport->travel_fields = 0u;
+    return transport_actions(keys);
+}
+
+static u16 transport_menu(fmv_transport *transport, bool touched)
+{
+    if (touched) {
+        transport->menu_fields = FMV_TRANSPORT_MENU_FIELDS;
+        return FMV_ACT_SHOW;
+    }
+    if (transport->menu_fields == 0u) {
+        return 0u;
+    }
+    transport->menu_fields--;
+    return transport->menu_fields == 0u ? FMV_ACT_HIDE : 0u;
 }
 
 void fmv_transport_begin(fmv_transport *transport)
 {
-    transport->overlay_fields = FMV_TRANSPORT_OVERLAY_FIELDS;
-    transport->tick_fields = 0u;
+    transport->menu_fields = FMV_TRANSPORT_MENU_FIELDS;
+    transport->travel_fields = 0u;
 }
 
-u16 fmv_transport_playing(fmv_transport *transport)
+void fmv_transport_read(fmv_transport *transport)
 {
-    FMV_ASSERT(transport->overlay_fields <= FMV_TRANSPORT_OVERLAY_FIELDS);
-    FMV_ASSERT(transport->tick_fields < FMV_TRANSPORT_TICK_FIELDS);
-
-    const u16 keys = transport_keys(transport->pressed);
-    const u16 overlay = transport_overlay(transport);
-
-    return (u16)(keys | overlay | transport_tick(transport));
-}
-
-u16 fmv_transport_paused(fmv_transport *transport)
-{
-    FMV_ASSERT(transport->overlay_fields <= FMV_TRANSPORT_OVERLAY_FIELDS);
-    FMV_ASSERT(transport->pause <= 1u);
-
+    transport->pressed = (u16)SMS_getKeysPressed();
+    transport->held = (u16)SMS_getKeysStatus();
+    transport->pause = (u8)fmv_pause_requested(transport->pressed);
     if (transport->pause != 0u) {
-        transport->overlay_fields = FMV_TRANSPORT_OVERLAY_FIELDS;
-        return FMV_ACT_RESUME;
+        fmv_pause_clear();
     }
-    return (transport->pressed & TRANSPORT_PAUSED_DIAG) != 0u ? FMV_ACT_DIAG : 0u;
+}
+
+u16 fmv_transport_step(fmv_transport *transport)
+{
+    u16 actions;
+
+    FMV_ASSERT(transport->menu_fields <= FMV_TRANSPORT_MENU_FIELDS);
+    FMV_ASSERT(transport->travel_fields < FMV_TRANSPORT_TRAVEL_FIELDS);
+
+    actions = transport_actions(transport->pressed);
+    if (transport->pause != 0u) {
+        actions |= FMV_ACT_PAUSE;
+    }
+    actions |= transport_travel(transport);
+    return (u16)(actions | transport_menu(transport, actions != 0u));
 }
 
 bool fmv_transport_wakes(const fmv_transport *transport)

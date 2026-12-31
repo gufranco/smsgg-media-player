@@ -4,25 +4,19 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Final
 
-from smsggmedia import console, limits, pacing, stream
+from smsggmedia import limits, pacing, region, stream
 from smsggmedia.pacing import Pace
 
 HOLE: Final = 0x9F
 FIRST_LINE: Final = 193
 START_CYCLES: Final = 490
-AFTER_CYCLES: Final = 850
 REST_WRITE: Final = 190
 FIELD_TAIL: Final = 330
 SLACK: Final = 60
 LATEST_GAP: Final = 1.15
 LAST_SAMPLE_REACH: Final = 120
 MAX_SEGMENTS: Final = 255
-FIRST_REPEATED: Final = 0xD5
-REPEATED_LINES: Final = 6
-SECOND_PASS: Final = FIRST_REPEATED + REPEATED_LINES
-UNREADABLE_LINES: Final = range(
-    SECOND_PASS - 2 - FIRST_LINE, SECOND_PASS + REPEATED_LINES - FIRST_LINE
-)
+LINES_OF_DOUBT: Final = 2
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,18 +49,23 @@ def parts_of(chunk: bytes) -> Parts:
             size = stream.CLOSE_HEADER + stream.close_bytes(kind)
             close = chunk[pos : pos + size]
         else:
-            size = stream.VRAM_HEADER + chunk[pos + 3]
-            address = chunk[pos + 1] | chunk[pos + 2] << 8
-            runs = _joined(runs, address, chunk[pos + stream.VRAM_HEADER : pos + size])
+            body = pos + stream.header_bytes(kind)
+            size = body - pos + chunk[body - 1]
+            address = chunk[body - 3] | chunk[body - 2] << 8
+            runs = _joined(runs, stream.Write(kind, address, chunk[body : pos + size]))
         pos += size
     return Parts(close=close, runs=tuple(runs), end=chunk[pos])
 
 
-def _joined(runs: list[stream.Write], address: int, data: bytes) -> list[stream.Write]:
+def _joined(runs: list[stream.Write], run: stream.Write) -> list[stream.Write]:
     last = runs[-1] if runs else None
-    if last is not None and last.address + len(last.data) == address:
-        return [*runs[:-1], stream.Write(stream.VRAM, last.address, last.data + data)]
-    return [*runs, stream.Write(stream.VRAM, address, data)]
+    if (
+        last is not None
+        and last.target == run.target == stream.VRAM
+        and last.address + len(last.data) == run.address
+    ):
+        return [*runs[:-1], stream.Write(stream.VRAM, last.address, last.data + run.data)]
+    return [*runs, run]
 
 
 class Loom:
@@ -99,17 +98,22 @@ class Loom:
             self.clock += pacing.CLOSE_CYCLES + pacing.CLOSE_BYTE_CYCLES * colours
 
     def run(self, run: stream.Write) -> None:
+        if run.target == stream.NAMES:
+            self._plain(run, pacing.NAMES_CYCLES)
+            return
         whole = len(run.data) // self.pace.segment * self.pace.segment
         step = self.pace.segment * MAX_SEGMENTS
         for at in range(0, whole, step):
             self._voiced(run.address + at, run.data[at : min(whole, at + step)])
         if whole < len(run.data):
-            self._plain(run.address + whole, run.data[whole:])
+            tail = stream.Write(stream.VRAM, run.address + whole, run.data[whole:])
+            self._plain(tail, pacing.PLAIN_CYCLES)
 
-    def _plain(self, address: int, data: bytes) -> None:
-        self._sample_before(pacing.PLAIN_CYCLES + pacing.BYTE_CYCLES * len(data))
-        self.out += bytes([stream.VRAM, address & 0xFF, address >> 8, len(data)]) + data
-        self.clock += pacing.PLAIN_CYCLES + pacing.BYTE_CYCLES * len(data)
+    def _plain(self, run: stream.Write, setup: int) -> None:
+        cycles = setup + pacing.BYTE_CYCLES * len(run.data)
+        self._sample_before(cycles)
+        self.out += stream.memory_run(run)
+        self.clock += cycles
 
     def _voiced(self, address: int, data: bytes) -> None:
         self._sample_before(self.pace.header)
@@ -123,28 +127,29 @@ class Loom:
         self.clock += pacing.LOOP_CYCLES
 
     def _line_after(self) -> int:
-        return -(-(self.clock + AFTER_CYCLES) // console.CYCLES_PER_LINE)
+        return -(-(self.clock + self.pace.player) // region.CYCLES_PER_LINE)
 
     def past_repeats(self) -> None:
-        if self._line_after() not in UNREADABLE_LINES:
+        doubtful = unreadable(self.pace.timing)
+        if self._line_after() not in doubtful:
             return
-        last_unreadable = (UNREADABLE_LINES.stop - 1) * console.CYCLES_PER_LINE - AFTER_CYCLES
+        last_unreadable = (doubtful.stop - 1) * region.CYCLES_PER_LINE - self.pace.player
         for _ in range((last_unreadable - self.clock) // pacing.SAMPLE_CYCLES + 1):
             self.sample()
 
     def rest(self) -> None:
         line = self._line_after()
-        first = line * console.CYCLES_PER_LINE + REST_WRITE
-        count = (pacing.FIELD_CYCLES - FIELD_TAIL - first) // self.pace.period + 1
+        first = line * region.CYCLES_PER_LINE + REST_WRITE
+        count = (self.pace.timing.field_cycles - FIELD_TAIL - first) // self.pace.period + 1
         if count > 0:
-            self.out += bytes([self.pace.rest, count, counter(FIRST_LINE + line)])
+            self.out += bytes([self.pace.rest, count, self.pace.timing.counter(FIRST_LINE + line)])
             for index in range(count):
                 self._slot(first + index * self.pace.period)
 
 
-def counter(line: int) -> int:
-    within = line % console.NTSC_LINES
-    return within if within < SECOND_PASS else within - REPEATED_LINES
+def unreadable(timing: region.Timing) -> range:
+    first = timing.second_pass - FIRST_LINE
+    return range(first - LINES_OF_DOUBT, first + timing.repeated_lines)
 
 
 def weave(chunk: bytes, *, pace: Pace, start: int = START_CYCLES) -> Woven:
@@ -183,10 +188,10 @@ def _across_banks(chunks: Iterable[bytes], pace: Pace) -> list[Woven]:
     return out
 
 
-def film_times(frames: list[list[Woven]]) -> list[int]:
+def film_times(frames: list[list[Woven]], *, timing: region.Timing) -> list[int]:
     chunks = [woven for frame in frames for woven in frame]
     return [
-        slot.at + field * pacing.FIELD_CYCLES
+        slot.at + field * timing.field_cycles
         for field, woven in enumerate(chunks)
         for slot in woven.slots
     ]

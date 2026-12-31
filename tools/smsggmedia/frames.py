@@ -13,7 +13,7 @@ from fmvcore.traits import PLAIN, Traits
 from smsggmedia import limits, pattern, smscolor
 
 CHANNELS: Final = smscolor.RGB_CHANNELS
-MAX_FRAMES: Final = math.ceil(limits.MAX_SOURCE_SECONDS * limits.NTSC_FIELD_HZ)
+MAX_FRAMES: Final = math.ceil(limits.MAX_SOURCE_SECONDS * limits.MAX_FIELD_HZ)
 
 
 def decode(

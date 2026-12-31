@@ -3,7 +3,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from smsggmedia import console, limits, pattern, target
+from smsggmedia import console, pattern
 
 
 class TestMemoryMap:
@@ -196,9 +196,6 @@ class TestConstantsAreNotAccidental:
             ("IDLE_CELL", 0x0800),
             ("BACK_TABLE_BASE", 0x3000),
             ("PATTERN_SLOTS", 384),
-            ("NTSC_CPU_HZ", 3_579_545),
-            ("NTSC_LINES", 262),
-            ("CYCLES_PER_LINE", 228),
         ],
     )
     def test_the_documented_value_is_the_one_in_use(self, name, value):
@@ -210,16 +207,6 @@ class TestConstantsAreNotAccidental:
 
         # Assert
         assert in_use == expected
-
-    def test_the_field_rate_is_the_cpu_clock_over_a_whole_field(self):
-        # Arrange
-        worked_example = 59.92274
-
-        # Act
-        rate = console.NTSC_FIELD_HZ
-
-        # Assert
-        assert rate == pytest.approx(worked_example, abs=1e-5)
 
 
 class TestTwoTables:
@@ -265,25 +252,3 @@ class TestTwoTables:
 
         # Assert
         assert str(refused.value) == "register 2 value 0x00 selects no table this player uses"
-
-
-class TestPixelAspect:
-    def test_a_master_system_pixel_is_eight_sevenths_as_wide_as_tall(self):
-        # Arrange
-        expected = 8 / 7
-
-        # Act
-        aspect = limits.PIXEL_ASPECT[target.MASTER_SYSTEM.name]
-
-        # Assert
-        assert aspect == pytest.approx(expected, rel=1e-6)
-
-    def test_a_game_gear_pixel_stays_square_without_a_source(self):
-        # Arrange
-        expected = 1.0
-
-        # Act
-        aspect = limits.PIXEL_ASPECT[target.GAME_GEAR.name]
-
-        # Assert
-        assert aspect == expected

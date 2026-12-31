@@ -27,6 +27,7 @@ SOUND_PORT = 0x7F
 V_COUNTER = 0x7E
 CYCLES_PER_LINE = 228
 LINES_PER_FIELD = 262
+CYCLES_PER_FIELD = CYCLES_PER_LINE * LINES_PER_FIELD
 LAST_UNREPEATED_LINE = 0xDA
 REPEATED_LINES = 6
 VRAM_WRITE = 1
@@ -189,12 +190,15 @@ def call(
     cpu = Cpu("z80", memory, ports=vdp)
     cpu.reset()
     vdp.timer = cpu
+    blank = names["_VDPBlank"]
     cpu.registers.pc = names[routine]
     cpu.registers.sp = STACK
     cpu.registers.hl = WHERE
     for _ in range(STEP_LIMIT):
         if cpu.halted:
             return vdp, cpu, memory
+        if cpu.cycles % CYCLES_PER_FIELD < CYCLES_PER_LINE:
+            memory.write8(blank, 1)
         cpu.step()
     pytest.fail(f"{routine} did not return within {STEP_LIMIT} steps")
     return vdp, cpu, memory

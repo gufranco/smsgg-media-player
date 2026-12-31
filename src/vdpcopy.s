@@ -1,6 +1,7 @@
         .module vdpcopy
 
         .globl _fmv_vdp_copy
+        .globl _fmv_vdp_fetch
 
         .area _CODE
 
@@ -26,4 +27,28 @@ fmvvdpcopy:
         outi
         nop
         jp  nz, fmvvdpcopy
+        ret
+
+_fmv_vdp_fetch::
+        di
+        ld  a, (hl)
+        inc hl
+        out (#0xBF), a
+        ld  a, (hl)
+        inc hl
+        nop
+        nop
+        out (#0xBF), a
+        ei
+        ld  e, (hl)
+        inc hl
+        ld  d, (hl)
+        inc hl
+        ld  b, (hl)
+        ex  de, hl
+        ld  c, #0xBE
+fmvvdpfetch:
+        ini
+        nop
+        jp  nz, fmvvdpfetch
         ret

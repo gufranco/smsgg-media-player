@@ -7,15 +7,14 @@ import numpy as np
 import numpy.typing as npt
 from fmvcore import condition, sound
 
-from smsggmedia import console
-
 RATE_HZ: Final = 48_000
 TAPS: Final = 255
 KAISER_BETA: Final = 8.0
 ROUNDS: Final = 6
-SETTINGS: Final = condition.Conditioning(
+CONDITIONED: Final = condition.Conditioning(
     remove_dc=True, compress=True, normalize=True, soft_clip=True
 )
+PLAIN: Final = condition.Conditioning(remove_dc=True)
 ENVELOPE_BLOCK: Final = 48
 ENVELOPE_REACH: Final = 60
 CENTRE_FLOOR: Final = 0.01
@@ -33,16 +32,22 @@ def lowpass(signal: Signal, cutoff_hz: float, *, rate_hz: float = RATE_HZ) -> Si
 
 
 def prepared(
-    path: Path, *, start: float, duration: float | None, cutoff_hz: float, length: int
+    path: Path,
+    *,
+    start: float,
+    duration: float | None,
+    cutoff_hz: float,
+    length: int,
+    settings: condition.Conditioning = CONDITIONED,
 ) -> Signal:
     heard = sound.decode(path, start=start, duration=duration, rate=RATE_HZ)[:length]
     whole = np.pad(heard.astype(np.float64), (0, length - len(heard)))
     limited = lowpass(whole, cutoff_hz)
-    return condition.condition(limited, rate_hz=RATE_HZ, settings=SETTINGS)
+    return condition.condition(limited, rate_hz=RATE_HZ, settings=settings)
 
 
-def edges_of(times: list[int]) -> Signal:
-    at = np.asarray(times, dtype=np.float64) / console.NTSC_CPU_HZ * RATE_HZ
+def edges_of(times: list[int], *, cpu_hz: int) -> Signal:
+    at = np.asarray(times, dtype=np.float64) / cpu_hz * RATE_HZ
     return np.append(at, at[-1] + LAST_HOLD)
 
 

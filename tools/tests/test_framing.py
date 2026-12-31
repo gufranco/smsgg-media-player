@@ -3,7 +3,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from smsggmedia import bake, cartridge, console, limits, pattern, replay, smscolor
+from smsggmedia import bake, cartridge, console, limits, pattern, replay, smscolor, target
 
 BUDGET = 1400
 CAP = 220
@@ -75,7 +75,7 @@ def blank_display() -> np.ndarray:
 
 @pytest.fixture
 def geometry() -> bake.Geometry:
-    return cartridge.geometry_for(limits.DEFAULT_COLUMNS, 18)
+    return cartridge.geometry_for(limits.DEFAULT_COLUMNS, 18, system=target.MASTER_SYSTEM)
 
 
 class TestTheCartridgeFillsTheScreen:
@@ -84,24 +84,26 @@ class TestTheCartridgeFillsTheScreen:
         columns, rows = limits.DEFAULT_COLUMNS, limits.DEFAULT_ROWS
 
         # Act
-        shipping = cartridge.geometry_for(columns, rows)
+        shipping = cartridge.geometry_for(columns, rows, system=target.MASTER_SYSTEM)
 
         # Assert
-        assert shipping == bake.Geometry(columns=32, rows=24, top_row=0)
+        assert (shipping.columns, shipping.rows, shipping.top_row) == (32, 24, 0)
 
     def test_the_default_picture_is_the_whole_raster(self):
         # Arrange
         columns, rows = limits.DEFAULT_COLUMNS, limits.DEFAULT_ROWS
 
         # Act
-        shipping = cartridge.geometry_for(columns, rows)
+        shipping = cartridge.geometry_for(columns, rows, system=target.MASTER_SYSTEM)
 
         # Assert
         assert (shipping.width, shipping.height) == (256, 192)
 
     def test_a_full_picture_has_no_framing_to_measure(self):
         # Arrange
-        shipping = cartridge.geometry_for(limits.DEFAULT_COLUMNS, limits.DEFAULT_ROWS)
+        shipping = cartridge.geometry_for(
+            limits.DEFAULT_COLUMNS, limits.DEFAULT_ROWS, system=target.MASTER_SYSTEM
+        )
         display = blank_display()
 
         # Act
@@ -307,10 +309,18 @@ class TestFraming:
         columns = 24
 
         # Act
-        geometry = cartridge.geometry_for(columns, console.VISIBLE_ROWS)
+        geometry = cartridge.geometry_for(
+            columns, console.VISIBLE_ROWS, system=target.MASTER_SYSTEM
+        )
 
         # Assert
-        assert geometry == bake.Geometry(columns=24, rows=24, top_row=0, left_column=4)
+        assert geometry == bake.Geometry(
+            columns=24,
+            rows=24,
+            top_row=0,
+            left_column=4,
+            pixel_aspect=target.MASTER_SYSTEM.pixel_aspect,
+        )
 
     def test_an_empty_band_reads_as_dark(self):
         # Arrange

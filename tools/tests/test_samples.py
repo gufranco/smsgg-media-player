@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from smsggmedia import samples
+from smsggmedia import region, samples
 
 RATE = 48_000
 CUTOFF = 3500.0
@@ -85,7 +85,7 @@ class TestHeldLevels:
         one_second = 3_579_545
 
         # Act
-        edges = samples.edges_of([0, one_second])
+        edges = samples.edges_of([0, one_second], cpu_hz=region.NTSC.cpu_hz)
 
         # Assert
         assert edges.tolist() == [0.0, RATE, RATE + samples.LAST_HOLD]

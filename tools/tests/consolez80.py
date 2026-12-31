@@ -5,11 +5,11 @@ from dataclasses import dataclass
 
 import pytest
 from z80 import Cpu
-from z80vdp import CONTROL_PORT, CYCLES_PER_LINE, REGISTER_WRITE, SOUND_PORT, V_COUNTER, counter
+from z80vdp import CONTROL_PORT, CYCLES_PER_LINE, REGISTER_WRITE, SOUND_PORT, V_COUNTER
 
-from smsggmedia import limits, pacing, stream, weave
+from smsggmedia import limits, pacing, region, stream, weave
 
-FIELD = pacing.FIELD_CYCLES
+FIELD = region.NTSC.field_cycles
 FIRST_BLANK_LINE = 193
 BANK = limits.BANK_BYTES
 FIRST_FILM_BYTE = 2 * BANK
@@ -22,7 +22,8 @@ BLANK_FLAG = 0x80
 STATUS_REST = 0x1F
 PADS = (0xDC, 0xC0)
 START_PORT = 0x00
-UP, LEFT, BUTTON_1, BUTTON_2 = 0x01, 0x04, 0x10, 0x20
+UP, DOWN, LEFT, RIGHT = 0x01, 0x02, 0x04, 0x08
+BUTTON_1, BUTTON_2 = 0x10, 0x20
 START = 0x80
 RELEASED = 0xFF
 SILENT = 0x0F
@@ -61,8 +62,10 @@ class Heard:
 
 
 class Console:
-    def __init__(self, rom: bytes) -> None:
-        self.cpu = Cpu("z80", CartridgeMemory(rom), ports=self)
+    def __init__(self, rom: bytes, *, timing: region.Timing = region.NTSC) -> None:
+        self.timing = timing
+        self.memory = CartridgeMemory(rom)
+        self.cpu = Cpu("z80", self.memory, ports=self)
         self.cpu.reset()
         self.sounds: list[Heard] = []
         self.pad = RELEASED
@@ -75,7 +78,7 @@ class Console:
     def read(self, address: int) -> int:
         port = address & 0xFF
         if port == V_COUNTER:
-            return counter(self.cpu.cycles // CYCLES_PER_LINE)
+            return self.timing.counter(self.cpu.cycles // CYCLES_PER_LINE)
         if port == CONTROL_PORT:
             return self._status()
         if port in PADS:
@@ -102,16 +105,19 @@ class Console:
 
     def play(self, fields: int) -> list[Heard]:
         before = len(self.sounds)
-        end = self.cpu.cycles + fields * FIELD
+        end = self.cpu.cycles + fields * self.timing.field_cycles
         while self.cpu.cycles < end:
-            if self.cpu.cycles >= self.next_blank:
-                self._blank()
-            self.cpu.step()
+            self.step()
         return self.sounds[before:]
+
+    def step(self) -> None:
+        if self.cpu.cycles >= self.next_blank:
+            self._blank()
+        self.cpu.step()
 
     def _blank(self) -> None:
         self.status |= BLANK_FLAG
-        self.next_blank += FIELD
+        self.next_blank += self.timing.field_cycles
         self.cpu.irq_line = self.irq_enabled
 
     def tap(self, key: int) -> None:
@@ -137,8 +143,9 @@ def _latches(heard: Heard) -> bool:
     return heard.value & 0x90 == 0x90
 
 
-def sounded_film(*, spoiled_at: int | None = None) -> bytes:
-    field = weave.weave(bytes([stream.END_CHUNK]), pace=pacing.FULL)
+def sounded_film(*, spoiled_at: int | None = None, menu: bool = False) -> bytes:
+    pace = pacing.FULL.with_menu() if menu else pacing.FULL
+    field = weave.weave(bytes([stream.END_CHUNK]), pace=pace)
     data = bytearray(field.data)
     for index, slot in enumerate(field.slots):
         data[slot.offset] = 0x90 | index % 3 << 5 | index % SILENT

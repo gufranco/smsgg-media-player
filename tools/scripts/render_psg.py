@@ -13,7 +13,9 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Play a baked film's sound samples through a model of the PSG into a WAV."
     )
-    parser.add_argument("movie", type=Path, help="the baked stream, such as assets/movie.bin")
+    parser.add_argument(
+        "movie", type=Path, help="the baked stream, such as build/film/sms/assets/movie.bin"
+    )
     parser.add_argument("--out", type=Path, required=True)
     return parser
 

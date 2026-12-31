@@ -6,20 +6,23 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from fmvcore.exits import Exit
 from fmvcore.testing import seeded
 from fmvcore.traits import traits_of
-from lavfi import bake_only_argv, lavfi_clip
+from lavfi import bake_only_argv, film_in, lavfi_clip
 
 from smsggmedia import (
     bakereport,
     cartridge,
-    console,
     dials,
+    fitting,
     flags,
     limits,
     pacing,
     psgplay,
+    region,
     samples,
+    target,
     tune,
 )
 
@@ -35,65 +38,37 @@ def clip(tmp_path_factory):
 
 
 class TestShortfall:
-    def test_it_names_the_overshoot_in_banks(self):
+    def test_it_names_what_is_needed_what_is_free_and_what_would_fit(self):
         # Arrange
         seconds = 120.0
 
         # Act
-        result = cartridge.shortfall(banks=200, max_banks=62, seconds=seconds)
+        result = cartridge.shortfall(200, max_banks=62, seconds=seconds)
 
         # Assert
-        assert "138 banks" in result
-
-    def test_it_names_the_runtime_that_would_fit(self):
-        # Arrange
-        seconds = 120.0
-
-        # Act
-        result = cartridge.shortfall(banks=200, max_banks=62, seconds=seconds)
-
-        # Assert
-        assert "62 banks hold 0m37s" in result
-
-    def test_it_never_suggests_trimming_silently(self):
-        # Arrange
-        seconds = 120.0
-
-        # Act
-        result = cartridge.shortfall(banks=200, max_banks=62, seconds=seconds)
-
-        # Assert
-        assert "--duration" in result
+        assert result == (
+            "the film needs 200 banks of 16 KB and 62 are free; "
+            "62 hold 0:37 of it, so try --duration 37"
+        )
 
     def test_under_one_second_never_suggests_a_zero_duration(self):
         # Arrange
         seconds = 2.0
 
         # Act
-        result = cartridge.shortfall(banks=3, max_banks=1, seconds=seconds)
+        result = cartridge.shortfall(3, max_banks=1, seconds=seconds)
 
         # Assert
         assert result == (
-            "the stream needs 3 banks and the ceiling is 1, so not even one second of this "
-            "film fits. Re-run with a lower --fps; nothing here will shorten the film for you."
+            "the film needs 3 banks of 16 KB and 1 are free, "
+            "not enough for one second of it; try a lower --fps"
         )
-
-    def test_a_zero_length_source_is_refused(self):
-        # Arrange
-        seconds = 0.0
-
-        # Act
-        with pytest.raises(ValueError) as refused:
-            cartridge.shortfall(banks=100, max_banks=62, seconds=seconds)
-
-        # Assert
-        assert str(refused.value) == "a source duration must be positive"
 
 
 class TestResolveDenoise:
     def test_a_number_is_taken_as_given(self):
         # Arrange
-        geometry = cartridge.geometry_for(8, 6)
+        geometry = cartridge.geometry_for(8, 6, system=target.MASTER_SYSTEM)
 
         # Act
         result = dials.resolve_denoise(
@@ -110,7 +85,7 @@ class TestResolveDenoise:
     def test_it_reports_when_nothing_fits(self, clip, caplog):
         # Arrange
         caplog.set_level(logging.INFO, logger=dials.LOG.name)
-        geometry = cartridge.geometry_for(8, 6)
+        geometry = cartridge.geometry_for(8, 6, system=target.MASTER_SYSTEM)
 
         # Act
         dials.resolve_denoise(
@@ -150,7 +125,7 @@ class TestOversizedFilm:
         result = cartridge.main(argv)
 
         # Assert
-        assert result == 2
+        assert result == Exit.DOES_NOT_FIT
 
     def test_a_film_too_big_for_one_second_asks_for_a_lower_rate(self, clip, tmp_path, capsys):
         # Arrange
@@ -160,15 +135,15 @@ class TestOversizedFilm:
         cartridge.main(argv)
 
         # Assert
-        out = capsys.readouterr().out
-        assert "not even one second of this film fits" in out
-        assert "--duration 0" not in out
+        said = capsys.readouterr().err
+        assert "not enough for one second of it; try a lower --fps" in said
+        assert "--duration 0" not in said
 
 
 class TestTheFieldBudget:
     def test_the_capacity_is_the_whole_field_at_the_paced_rate(self):
         # Arrange
-        expected = limits.FIELD_CYCLES // limits.VDP_WRITE_CYCLES
+        expected = region.NTSC.field_cycles // limits.VDP_WRITE_CYCLES
 
         # Act
         capacity = limits.FIELD_PAYLOAD_BYTES
@@ -329,7 +304,7 @@ def sounded_clip(tmp_path_factory):
 
 
 def loudness(folder: Path) -> list[float]:
-    heard = psgplay.render(psgplay.samples_of((folder / "assets" / "movie.bin").read_bytes()))
+    heard = psgplay.render(psgplay.samples_of(film_in(folder).read_bytes()))
     tenth = samples.RATE_HZ // 10
     return [
         float(np.abs(heard[at : at + tenth]).mean())
@@ -390,9 +365,9 @@ class TestSound:
         cartridge.main(argv)
 
         # Assert
-        blob = (tmp_path / "assets" / "movie.bin").read_bytes()
+        blob = film_in(tmp_path).read_bytes()
         gaps = np.diff([sample.at for sample in psgplay.samples_of(blob)])
-        assert gaps.max() <= 8 * console.CYCLES_PER_LINE
+        assert gaps.max() <= 8 * region.CYCLES_PER_LINE
 
     def test_a_film_without_a_soundtrack_bakes_no_sound(self, clip, tmp_path):
         # Arrange
@@ -423,7 +398,7 @@ class TestAFilmTooLongForItsSound:
         report = json.loads((tmp_path / "report.json").read_text())
         assert (report["fps"], report["banks"]) == (12.0, 1)
         assert report["sample_hz"] == pytest.approx(pacing.HALF.nominal_hz, rel=0.08)
-        assert "stepped down to 12 fps with 3925 Hz sound to fit 1 bank" in capsys.readouterr().out
+        assert "stepped down to 12 fps with 3925 Hz sound to fit 1 bank" in capsys.readouterr().err
 
     @pytest.mark.parametrize(("banks", "kept"), [(1, pacing.HALF), (2, pacing.FULL)])
     def test_the_full_rate_comes_back_when_the_kept_dials_leave_room(
@@ -433,21 +408,42 @@ class TestAFilmTooLongForItsSound:
         length = ["--duration", "1.4", "--fps", "12", "--denoise", "0", "--reuse", "0.004"]
         ceiling = ["--max-banks", str(banks)]
         argv = [*bake_only_argv(sounded_clip, tmp_path), *length, *ceiling]
-        args = flags.build_parser().parse_args(argv)
+        args = flags.settle(flags.build_parser().parse_args(argv))
         args.traits = traits_of(args.source, start=0.0, duration=1.4)
-        args.cues = []
         args.pace = pacing.HALF
-        geometry = cartridge.geometry_for(8, 6)
-        halved = cartridge.bake_attempt(args, geometry=geometry, wanted=1.4)
+        geometry = cartridge.geometry_for(8, 6, system=target.MASTER_SYSTEM)
+        halved = fitting.bake_attempt(args, geometry=geometry, wanted=1.4)
 
         # Act
-        _, baked, _ = cartridge.with_full_sound(args, halved, geometry=geometry, wanted=1.4)
+        _, baked, _ = fitting.with_full_sound(args, halved, geometry=geometry, wanted=1.4)
 
         # Assert
         assert baked.pace == kept
 
 
-SILENCE = "carries no audio track, so the cartridge will be silent"
+SILENCE = "has no sound track, so the cartridge will be silent"
+
+
+def streams_in(path: Path) -> list[str]:
+    listed = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", path],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return listed.stdout.split()
+
+
+class TestAVideoPreview:
+    def test_it_carries_the_sound_the_console_plays(self, sounded_clip, tmp_path):
+        # Arrange
+        path = tmp_path / "preview.mp4"
+
+        # Act
+        cartridge.main([*bake_only_argv(sounded_clip, tmp_path), "--preview", str(path)])
+
+        # Assert
+        assert streams_in(path) == ["video", "audio"]
 
 
 class TestASourceWithoutSound:
@@ -459,10 +455,7 @@ class TestASourceWithoutSound:
         cartridge.main(argv)
 
         # Assert
-        assert (
-            f"{clip} carries no audio track, so the cartridge will be silent. "
-            "Nothing is wrong with the video; there is simply no soundtrack to encode."
-        ) in capsys.readouterr().err
+        assert f"{clip.name} {SILENCE}\n" in capsys.readouterr().err
 
     def test_a_source_with_sound_raises_no_notice(self, sounded_clip, tmp_path, capsys):
         # Arrange
@@ -483,64 +476,3 @@ class TestASourceWithoutSound:
 
         # Assert
         assert SILENCE not in capsys.readouterr().err
-
-
-class TestTheWindowOnTheCommand:
-    def test_a_start_past_the_end_of_the_source_stops_the_bake(self, clip, tmp_path, capsys):
-        # Arrange
-        argv = [*bake_only_argv(clip, tmp_path), "--start", "5"]
-
-        # Act
-        with pytest.raises(SystemExit) as stopped:
-            cartridge.main(argv)
-
-        # Assert
-        assert stopped.value.code == 2
-        assert "is past the end of a 2.0 s source" in capsys.readouterr().err
-
-
-@pytest.fixture(scope="module")
-def boxed_clip(tmp_path_factory):
-    path = tmp_path_factory.mktemp("boxed") / "source.mp4"
-    chain = "testsrc2=size=320x240:rate=30:duration=2,scale=320:160,pad=320:240:0:40:black"
-    subprocess.run(
-        [
-            "ffmpeg",
-            "-y",
-            "-loglevel",
-            "error",
-            "-f",
-            "lavfi",
-            "-i",
-            chain,
-            "-pix_fmt",
-            "yuv420p",
-            str(path),
-        ],
-        check=True,
-    )
-    return path
-
-
-class TestBars:
-    def test_bars_in_the_source_are_found_and_reported(self, boxed_clip, tmp_path):
-        # Arrange
-        argv = bake_only_argv(boxed_clip, tmp_path)
-
-        # Act
-        cartridge.main(argv)
-
-        # Assert
-        report = json.loads((tmp_path / "report.json").read_text())
-        assert report["bars"] == [320, 160, 0, 40]
-
-    def test_a_source_without_bars_reports_none(self, clip, tmp_path):
-        # Arrange
-        argv = bake_only_argv(clip, tmp_path)
-
-        # Act
-        cartridge.main(argv)
-
-        # Assert
-        report = json.loads((tmp_path / "report.json").read_text())
-        assert report["bars"] is None

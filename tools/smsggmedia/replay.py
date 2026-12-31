@@ -41,9 +41,9 @@ class Machine:
 
     def _run(self, kind: int, chunk: bytes, pos: int) -> int:
         body = pos + 1
-        if kind == stream.VRAM:
-            address = chunk[body] | (chunk[body + 1] << 8)
-            start = body + stream.VRAM_HEADER - 1
+        if kind in stream.MEMORY_KINDS:
+            start = pos + stream.header_bytes(kind)
+            address = chunk[start - 3] | (chunk[start - 2] << 8)
             end = start + chunk[start - 1]
             _store(self.vram, address, chunk[start:end])
             return end
@@ -93,11 +93,7 @@ class Machine:
             msg = f"a {columns}x{rows} picture at row {top_row} does not fit the name table"
             raise ValueError(msg)
 
-        patterns = pattern.unpack_patterns(
-            self.vram[: console.PATTERN_SLOTS * pattern.PATTERN_BYTES].reshape(
-                -1, pattern.PATTERN_BYTES
-            )
-        )
+        patterns = pattern.unpack_patterns(self.vram.reshape(-1, pattern.PATTERN_BYTES))
         table = self.palette_rgb()
 
         out = np.zeros((rows * pattern.TILE_PX, columns * pattern.TILE_PX, 3), dtype=np.uint8)
@@ -171,8 +167,9 @@ def unknown_kind(kind: int, pos: int) -> str:
 
 def run_bytes(blob: bytes, pos: int) -> int:
     kind = blob[pos]
-    if kind == stream.VRAM:
-        return stream.VRAM_HEADER + blob[pos + 3]
+    if kind in stream.MEMORY_KINDS:
+        header = stream.header_bytes(kind)
+        return header + blob[pos + header - 1]
     if kind in stream.CLOSE_KINDS:
         return stream.CLOSE_HEADER + stream.close_bytes(kind)
     if kind == pacing.SAMPLE:

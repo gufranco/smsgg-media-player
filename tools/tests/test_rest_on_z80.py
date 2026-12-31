@@ -18,7 +18,7 @@ from replayz80 import (
 from z80 import Cpu, Memory
 from z80vdp import CYCLES_PER_LINE, LINES_PER_FIELD, counter, load, load_gg
 
-from smsggmedia import pacing, weave
+from smsggmedia import pacing, region, weave
 
 BUILDS = {"sms": load, "gg": load_gg}
 VALUES = bytes(range(0x90, 0x9C))
@@ -253,7 +253,7 @@ class TestTheCounterOfTheRaster:
         expected = counter(line % LINES_PER_FIELD)
 
         # Act
-        named = weave.counter(line)
+        named = region.NTSC.counter(line)
 
         # Assert
         assert named == expected

@@ -1,14 +1,14 @@
 FMV_DIR ?= ../../build/bundle
-FMV_BUILD := build/fmv
-FMV_FIRST_BANK := 2
 include $(FMV_DIR)/fmv.mk
+
+MENU_FLAG := $(if $(filter yes,$(FMV_MENU)),-DCUTSCENE_MENU=1u,-DCUTSCENE_MENU=0u)
 
 .PHONY: all clean
 all: build/cutscene.sms
 
 build/main.rel: main.c $(FMV_ASSET_HDR)
 	mkdir -p build
-	sdcc $(FMV_SDCC_FLAGS) --no-std-crt0 --data-loc 0xC000 -c $< -o $@
+	sdcc $(FMV_SDCC_FLAGS) $(MENU_FLAG) --no-std-crt0 --data-loc 0xC000 -c $< -o $@
 
 build/cutscene.ihx: build/main.rel $(FMV_OBJECTS)
 	sdcc -mz80 --sdcccall 1 --no-std-crt0 --data-loc 0xC000 $(FMV_BANK_FLAGS) -o $@ \

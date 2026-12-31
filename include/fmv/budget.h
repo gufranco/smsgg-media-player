@@ -3,8 +3,6 @@
 
 #include "fmv/types.h"
 
-#define FMV_BUDGET_DISPLAY_LINES 192u
-
 u8 fmv_budget_lines(void);
 
 #endif

@@ -79,7 +79,7 @@ class TestTheGameGearCartridge:
 
     def test_the_menu_colours_land_as_four_twelve_bit_entries(self, built):
         # Arrange
-        routine = "_fmv_osd_inks"
+        routine = "_fmv_panel_load"
 
         # Act
         vdp, _, _ = call(built, routine, gg=True)

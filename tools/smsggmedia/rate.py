@@ -5,7 +5,7 @@ from typing import Final
 
 import numpy as np
 
-from smsggmedia import console
+from smsggmedia import region
 from smsggmedia.tune import (
     Choice,
     EncodeSettings,
@@ -24,8 +24,8 @@ RATE_WINDOW_SECONDS: Final = 1.5
 RATE_SAMPLING: Final = Sampling(windows=RATE_WINDOWS, window_seconds=RATE_WINDOW_SECONDS)
 
 
-def fields_for(fps: float) -> int:
-    return max(1, round(console.NTSC_FIELD_HZ / fps))
+def fields_for(fps: float, *, timing: region.Timing = region.NTSC) -> int:
+    return max(1, round(timing.field_hz / fps))
 
 
 def score_rate(
@@ -43,7 +43,7 @@ def score_rate(
         msg = f"no frames decoded while scoring {fps} fps"
         raise ValueError(msg)
 
-    slot = fields_for(fps)
+    slot = fields_for(fps, timing=settings.system.timing)
     costs = window_costs(decoded, settings=settings)
     counts = [count for cost in costs for count in cost.chunk_counts]
     cells = sum(len(window) for window in decoded) * settings.geometry.cells
@@ -72,7 +72,8 @@ def pick_rate(
     for value in sorted(candidates, reverse=True):
         score = score_rate(footage, value, settings=settings, denoise=denoise, windows=sampled)
         scores[value] = score
-        if score.median_fields <= fields_for(value) and score.on_time >= on_time_target:
+        slot = fields_for(value, timing=settings.system.timing)
+        if score.median_fields <= slot and score.on_time >= on_time_target:
             return Choice(value=value, fits=True, scores=scores, label="fps", digits=1)
 
     return Choice(value=min(scores), fits=False, scores=scores, label="fps", digits=1)

@@ -111,7 +111,7 @@ class TestAnAssertionHalt:
         pokes = {"_movie_cursor": BANK_END, "_movie_bank": FIRST_BANK}
 
         # Act
-        speaker = run_until_halted(built, "_fmv_movie_chunk", pokes=pokes)
+        speaker = run_until_halted(built, "_fmv_tick", pokes=pokes)
 
         # Assert
         assert [entry for entry, _ in palette_writes(speaker)][:1] == [BACKDROP_ENTRY]

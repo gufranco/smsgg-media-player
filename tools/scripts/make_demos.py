@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from fmvcore import ffmpeg
 from fmvcore.capture import Played
 
-from smsggmedia import capture, cartridge, schedule, target
+from smsggmedia import capture, cartridge, delivery, output, region, target
 
 Frames = npt.NDArray[np.uint8]
 
@@ -52,19 +52,19 @@ def bake(
     flags: Sequence[str] = (),
 ) -> Path:
     window = ["--start", str(start), "--duration", str(duration), "--target", system]
-    places = ["--assets", str(folder / "assets"), "--generated", str(folder / "generated")]
+    places = ["--build-dir", str(folder)]
     report = ["--report", str(folder / "report.json"), "--bake-only"]
     status = cartridge.main([str(source), *window, *places, *report, *flags])
     if status != 0:
         msg = f"the {system} bake of {source} failed with status {status}"
         raise RuntimeError(msg)
-    return folder / "assets" / "movie.bin"
+    return delivery.film_folder(folder, target.named(system)) / output.ASSETS / output.FILM
 
 
 def slot_frames(played: Played, window: Window, *, fps: float) -> Frames:
     last = len(played.fields) - 1
-    slots = np.arange(max(round(last * fps / schedule.FIELD_HZ), 1))
-    ends = np.rint((slots + 2) * schedule.FIELD_HZ / fps).astype(int) - 1
+    slots = np.arange(max(round(last * fps / region.NTSC.field_hz), 1))
+    ends = np.rint((slots + 2) * region.NTSC.field_hz / fps).astype(int) - 1
     rows = slice(window.top, window.top + window.height)
     columns = slice(window.left, window.left + window.width)
     return played.fields[np.minimum(ends, last), rows, columns]

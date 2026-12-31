@@ -5,27 +5,15 @@ import struct
 import pytest
 from z80vdp import WHERE, Session, load
 
-UP = 0x0001
-DOWN = 0x0002
-LEFT = 0x0004
-RIGHT = 0x0008
-BUTTON_1 = 0x0010
-BUTTON_2 = 0x0020
-MUTE = 0x0001
-BACK = 0x0002
-AHEAD = 0x0004
-DIAG = 0x0008
-RESTART = 0x0010
-STOP = 0x0020
-SHOW = 0x0040
-REFRESH = 0x0080
-HIDE = 0x0100
-TICK = 0x0200
-RESUME = 0x0400
-OVERLAY_FIELDS = 180
-TICK_FIELDS = 60
-OVERLAY_AT = WHERE + 3
-TICK_AT = WHERE + 4
+UP, DOWN, LEFT, RIGHT = 0x0001, 0x0002, 0x0004, 0x0008
+BUTTON_1, BUTTON_2 = 0x0010, 0x0020
+PAUSE, PLAY, STOP, BACK, AHEAD = 0x0001, 0x0002, 0x0004, 0x0008, 0x0010
+SOUND, DIAG, SHOW, HIDE = 0x0020, 0x0040, 0x0080, 0x0100
+MENU_FIELDS = 180
+TRAVEL_FIELDS = 30
+MENU_AT = WHERE + 5
+TRAVEL_AT = WHERE + 6
+EVERY_KEY = [UP, DOWN, LEFT, RIGHT, BUTTON_1, BUTTON_2]
 
 
 @pytest.fixture(scope="module")
@@ -33,217 +21,150 @@ def built():
     return load()
 
 
-def state(*, pressed: int = 0, pause: int = 0, overlay: int = 0, tick: int = 0) -> bytes:
-    return struct.pack("<HBBB", pressed, pause, overlay, tick)
+def state(
+    *, pressed: int = 0, held: int = 0, pause: int = 0, menu: int = 0, travel: int = 0
+) -> bytes:
+    return struct.pack("<HHBBB", pressed, held or pressed, pause, menu, travel)
 
 
-def playing(built, payload: bytes) -> tuple[int, Session]:
+def step(built, payload: bytes) -> tuple[int, Session]:
     session = Session(built, payload)
-    session.call("_fmv_transport_playing")
+    session.call("_fmv_transport_step")
     return session.cpu.registers.de, session
 
 
-def paused(built, payload: bytes) -> tuple[int, Session]:
+def answer(built, routine: str, payload: bytes) -> int:
     session = Session(built, payload)
-    session.call("_fmv_transport_paused")
-    return session.cpu.registers.de, session
+    session.call(routine)
+    return session.cpu.registers.a & 1
 
 
-def wakes(built, payload: bytes) -> int:
-    session = Session(built, payload)
-    session.call("_fmv_transport_wakes")
-    return session.cpu.registers.a
-
-
-def overlay_of(session: Session) -> int:
-    return session.memory.read8(OVERLAY_AT)
-
-
-class TestTheOverlayWhilePlaying:
-    @pytest.mark.parametrize("key", [UP, DOWN, LEFT, RIGHT, BUTTON_1])
-    def test_a_press_shows_the_hidden_overlay(self, built, key):
-        # Arrange
-        payload = state(pressed=key)
-
-        # Act
-        actions, _ = playing(built, payload)
-
-        # Assert
-        assert actions & (SHOW | REFRESH) == SHOW
-
-    @pytest.mark.parametrize("key", [UP, DOWN, LEFT, RIGHT, BUTTON_1])
-    def test_a_press_holds_the_overlay_for_180_fields(self, built, key):
-        # Arrange
-        payload = state(pressed=key, overlay=5)
-
-        # Act
-        _, session = playing(built, payload)
-
-        # Assert
-        assert overlay_of(session) == OVERLAY_FIELDS
-
-    def test_a_press_while_shown_refreshes_rather_than_reopens(self, built):
-        # Arrange
-        payload = state(pressed=UP, overlay=40)
-
-        # Act
-        actions, _ = playing(built, payload)
-
-        # Assert
-        assert actions & (SHOW | REFRESH) == REFRESH
-
-    def test_button_2_does_not_show_the_overlay(self, built):
-        # Arrange
-        payload = state(pressed=BUTTON_2)
-
-        # Act
-        actions, _ = playing(built, payload)
-
-        # Assert
-        assert actions & (SHOW | REFRESH | STOP) == STOP
-
-    def test_the_last_overlay_field_hides_it(self, built):
-        # Arrange
-        payload = state(overlay=1)
-
-        # Act
-        actions, session = playing(built, payload)
-
-        # Assert
-        assert (actions & HIDE, overlay_of(session)) == (HIDE, 0)
-
-    def test_a_shown_overlay_counts_down_without_hiding(self, built):
-        # Arrange
-        payload = state(overlay=OVERLAY_FIELDS)
-
-        # Act
-        actions, session = playing(built, payload)
-
-        # Assert
-        assert (actions & HIDE, overlay_of(session)) == (0, OVERLAY_FIELDS - 1)
-
-    def test_a_hidden_overlay_stays_hidden_without_a_press(self, built):
-        # Arrange
-        payload = state()
-
-        # Act
-        actions, _ = playing(built, payload)
-
-        # Assert
-        assert actions & (SHOW | REFRESH | HIDE) == 0
-
-
-class TestTheOnceASecondTick:
-    def test_the_sixtieth_field_ticks(self, built):
-        # Arrange
-        payload = state(tick=TICK_FIELDS - 1)
-
-        # Act
-        actions, session = playing(built, payload)
-
-        # Assert
-        assert (actions & TICK, session.memory.read8(TICK_AT)) == (TICK, 0)
-
-    def test_an_earlier_field_does_not_tick(self, built):
-        # Arrange
-        payload = state(tick=TICK_FIELDS - 2)
-
-        # Act
-        actions, _ = playing(built, payload)
-
-        # Assert
-        assert actions & TICK == 0
-
-
-class TestTheKeysWhilePlaying:
+class TestTheButtons:
     @pytest.mark.parametrize(
         ("key", "action"),
         [
-            (UP, MUTE),
-            (DOWN, DIAG),
+            (BUTTON_1, PLAY),
+            (BUTTON_2, STOP),
             (LEFT, BACK),
             (RIGHT, AHEAD),
-            (BUTTON_1, RESTART),
-            (BUTTON_2, STOP),
+            (UP, SOUND),
+            (DOWN, DIAG),
         ],
     )
-    def test_each_key_maps_to_its_action(self, built, key, action):
+    def test_each_button_does_one_thing(self, built, key, action):
         # Arrange
         payload = state(pressed=key)
 
         # Act
-        actions, _ = playing(built, payload)
+        actions, _ = step(built, payload)
 
         # Assert
-        assert actions & (MUTE | DIAG | BACK | AHEAD | RESTART | STOP) == action
+        assert actions & ~SHOW == action
 
-
-class TestWhilePaused:
-    @pytest.mark.parametrize("key", [DOWN, BUTTON_1])
-    def test_down_and_button_1_toggle_the_diagnostics(self, built, key):
-        # Arrange
-        payload = state(pressed=key)
-
-        # Act
-        actions, _ = paused(built, payload)
-
-        # Assert
-        assert actions == DIAG
-
-    def test_pause_resumes(self, built):
+    def test_the_pause_button_pauses(self, built):
         # Arrange
         payload = state(pause=1)
 
         # Act
-        actions, _ = paused(built, payload)
+        actions, _ = step(built, payload)
 
         # Assert
-        assert actions == RESUME
+        assert actions == PAUSE | SHOW
 
-    def test_resuming_keeps_the_overlay_for_180_fields(self, built):
+
+class TestTheMenuTimer:
+    @pytest.mark.parametrize("key", EVERY_KEY)
+    def test_every_button_shows_the_menu_for_180_fields(self, built, key):
         # Arrange
-        payload = state(pause=1)
+        payload = state(pressed=key, menu=5)
 
         # Act
-        _, session = paused(built, payload)
+        actions, session = step(built, payload)
 
         # Assert
-        assert overlay_of(session) == OVERLAY_FIELDS
+        assert (actions & SHOW, session.memory.read8(MENU_AT)) == (SHOW, MENU_FIELDS)
 
-
-class TestAfterAStop:
     @pytest.mark.parametrize(
-        "payload", [state(pressed=BUTTON_1), state(pressed=BUTTON_2), state(pause=1)]
+        ("left", "action", "after"),
+        [(MENU_FIELDS, 0, MENU_FIELDS - 1), (2, 0, 1), (1, HIDE, 0), (0, 0, 0)],
     )
-    def test_button_1_button_2_or_pause_plays_again(self, built, payload):
+    def test_it_counts_down_and_hides_once(self, built, left, action, after):
         # Arrange
-        expected = 1
+        payload = state(menu=left)
 
         # Act
-        woken = wakes(built, payload)
+        actions, session = step(built, payload)
 
         # Assert
-        assert woken == expected
+        assert (actions, session.memory.read8(MENU_AT)) == (action, after)
 
-    @pytest.mark.parametrize("key", [0, UP, DOWN, LEFT, RIGHT])
-    def test_other_keys_stay_stopped(self, built, key):
+    def test_a_film_begins_with_the_menu_up(self, built):
         # Arrange
-        payload = state(pressed=key)
-
-        # Act
-        woken = wakes(built, payload)
-
-        # Assert
-        assert woken == 0
-
-
-class TestBeginning:
-    def test_playback_starts_with_the_overlay_up_for_180_fields(self, built):
-        # Arrange
-        session = Session(built, state(tick=33))
+        session = Session(built, state(travel=9))
 
         # Act
         session.call("_fmv_transport_begin")
 
         # Assert
-        assert (overlay_of(session), session.memory.read8(TICK_AT)) == (OVERLAY_FIELDS, 0)
+        shown = (session.memory.read8(MENU_AT), session.memory.read8(TRAVEL_AT))
+        assert shown == (MENU_FIELDS, 0)
+
+
+class TestTravelling:
+    @pytest.mark.parametrize(("key", "action"), [(LEFT, BACK), (RIGHT, AHEAD)])
+    def test_a_held_direction_jumps_again_every_30_fields(self, built, key, action):
+        # Arrange
+        payload = state(held=key, travel=TRAVEL_FIELDS - 1)
+
+        # Act
+        actions, session = step(built, payload)
+
+        # Assert
+        assert (actions, session.memory.read8(TRAVEL_AT)) == (action | SHOW, 0)
+
+    def test_it_waits_out_the_fields_between(self, built):
+        # Arrange
+        payload = state(held=RIGHT, travel=3)
+
+        # Act
+        actions, session = step(built, payload)
+
+        # Assert
+        assert (actions, session.memory.read8(TRAVEL_AT)) == (0, 4)
+
+    @pytest.mark.parametrize("payload", [state(travel=12), state(pressed=LEFT, travel=12)])
+    def test_letting_go_or_pressing_again_starts_the_wait_over(self, built, payload):
+        # Arrange
+        begun = 0
+
+        # Act
+        _, session = step(built, payload)
+
+        # Assert
+        assert session.memory.read8(TRAVEL_AT) == begun
+
+
+class TestAfterAStop:
+    @pytest.mark.parametrize(
+        ("payload", "woken"),
+        [
+            (state(pressed=BUTTON_1), 1),
+            (state(pressed=BUTTON_2), 1),
+            (state(pause=1), 1),
+            (state(), 0),
+            (state(pressed=UP), 0),
+            (state(pressed=DOWN), 0),
+            (state(pressed=LEFT), 0),
+            (state(pressed=RIGHT), 0),
+        ],
+        ids=["1", "2", "pause", "nothing", "up", "down", "left", "right"],
+    )
+    def test_1_2_and_pause_play_again_and_nothing_else_does(self, built, payload, woken):
+        # Arrange
+        routine = "_fmv_transport_wakes"
+
+        # Act
+        said = answer(built, routine, payload)
+
+        # Assert
+        assert said == woken

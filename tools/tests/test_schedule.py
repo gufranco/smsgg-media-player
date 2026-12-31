@@ -3,7 +3,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from smsggmedia import bake, schedule
+from smsggmedia import bake, region, schedule
 
 GEOMETRY = bake.Geometry(columns=8, rows=6, top_row=0)
 SLOT = 6
@@ -44,7 +44,7 @@ class TestCheapFrames:
         result = schedule.by_clock(decoded, fps=FPS, slot=SLOT, encoder=cheap)
 
         # Assert
-        assert max(abs(lag) for lag in result.lags) * schedule.FIELD_HZ <= 1
+        assert max(abs(lag) for lag in result.lags) * region.NTSC.field_hz <= 1
 
 
 class TestTheEndOfTheFilm:
@@ -87,20 +87,20 @@ class TestExpensiveFrames:
         # Arrange
         decoded = [noisy(seed) for seed in range(30)]
         tight = encoder(60)
-        rounding = schedule.field_of(1, fps=FPS) / 2
+        rounding = schedule.field_of(1, fps=FPS, field_hz=region.NTSC.field_hz) / 2
 
         # Act
         result = schedule.by_clock(decoded, fps=FPS, slot=SLOT, encoder=tight)
 
         # Assert
         longest = max(len(chunks) for chunks in result.frames)
-        assert max(result.lags) * schedule.FIELD_HZ <= longest - SLOT + 1 + rounding
+        assert max(result.lags) * region.NTSC.field_hz <= longest - SLOT + 1 + rounding
 
     def test_the_stream_lasts_about_as_long_as_the_film(self):
         # Arrange
         decoded = [noisy(seed) for seed in range(30)]
         tight = encoder(60)
-        film = schedule.field_of(len(decoded), fps=FPS)
+        film = schedule.field_of(len(decoded), fps=FPS, field_hz=region.NTSC.field_hz)
 
         # Act
         result = schedule.by_clock(decoded, fps=FPS, slot=SLOT, encoder=tight)
@@ -166,7 +166,7 @@ class TestDue:
         field = 0
 
         # Act
-        result = schedule.due_at(field, fps=FPS, slot=SLOT)
+        result = schedule.due_at(field, fps=FPS, slot=SLOT, field_hz=region.NTSC.field_hz)
 
         # Assert
         assert result == 1
@@ -176,7 +176,7 @@ class TestDue:
         field = 60
 
         # Act
-        result = schedule.due_at(field, fps=FPS, slot=SLOT)
+        result = schedule.due_at(field, fps=FPS, slot=SLOT, field_hz=region.NTSC.field_hz)
 
         # Assert
         assert result == 11
@@ -187,14 +187,14 @@ class TestTheStart:
         # Arrange
         decoded = [noisy(seed) for seed in range(30)]
         tight = encoder(60)
-        one_frame = schedule.field_of(1, fps=FPS)
+        one_frame = schedule.field_of(1, fps=FPS, field_hz=region.NTSC.field_hz)
 
         # Act
         result = schedule.by_clock(decoded, fps=FPS, slot=SLOT, encoder=tight)
 
         # Assert
         assert result.lead == len(result.frames[0]) - SLOT
-        assert abs(result.lags[0]) * schedule.FIELD_HZ <= one_frame
+        assert abs(result.lags[0]) * region.NTSC.field_hz <= one_frame
 
     def test_a_cheap_first_frame_needs_no_lead_in(self):
         # Arrange

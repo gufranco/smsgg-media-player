@@ -11,6 +11,7 @@ from smsggmedia import (
     fidelity,
     lattice,
     limits,
+    menu,
     pacing,
     palettes,
     pattern,
@@ -130,6 +131,7 @@ class Encoder:
                 f"{reserve} every chunk keeps for a deferred closing run"
             )
             raise ValueError(msg)
+        self.capacity = min(self.capacity, menu.FILM_SLOTS) if self.menu else self.capacity
         self.cache = workingset.WorkingSet(capacity=self.capacity, reserved=self.reserved)
         self.committed = np.full(self.geometry.cells, console.IDLE_CELL, dtype=np.int64)
         self.committed_slot = np.full(self.geometry.cells, -1, dtype=np.int64)
@@ -195,9 +197,18 @@ class Encoder:
     ) -> list[stream.Write]:
         return [
             *tablewrites.merge_uploads(uploads),
-            *_entry_writes(shown, self._known_back(), geometry=self.geometry, base=back_base),
+            *self._entry_writes(shown, back_base),
             _closing(fitted, back_base, self.system),
         ]
+
+    def _entry_writes(self, shown: npt.NDArray[np.int64], base: int) -> list[stream.Write]:
+        back = self._known_back()
+        widest = tablewrites.MENU_GAP_FILL if self.menu else tablewrites.NAME_GAP_FILL
+        runs = _entry_writes(shown, back, geometry=self.geometry, base=base, widest=widest)
+        if not self.menu:
+            return runs
+        longest = console.ROW_BYTES if self.pace is None else self.pace.names_bytes
+        return tablewrites.Covered(menu.covered_rows(self.system), longest).split(runs)
 
     def _refresh(
         self,
@@ -340,9 +351,12 @@ def _entry_writes(
     *,
     geometry: Geometry,
     base: int,
+    widest: int,
 ) -> list[stream.Write]:
     changed = [cell for cell in range(geometry.cells) if int(shown[cell]) != int(back[cell])]
-    cells = tablewrites.fill_gaps(changed, lambda cell: name_table_address(geometry, cell))
+    cells = tablewrites.fill_gaps(
+        changed, lambda cell: name_table_address(geometry, cell), widest=widest
+    )
     entries = [(name_table_address(geometry, cell, base), int(shown[cell])) for cell in cells]
     return tablewrites.merge_entries(entries)
 

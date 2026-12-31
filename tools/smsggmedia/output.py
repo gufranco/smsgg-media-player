@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import astuple, dataclass
 from pathlib import Path
 from typing import Final
 
+ASSETS: Final = "assets"
 FILM: Final = "movie.bin"
 HEADER: Final = "movie.h"
 STAGED: Final = ".tmp"
@@ -22,50 +23,102 @@ class Key:
     field: int
 
 
+@dataclass(frozen=True, slots=True)
+class Facts:
+    width: int
+    height: int
+    fps: int
+    slot: int
+    reuse: int
+    noise: int
+    rom: int
+    audio_hz: int
+    tiles: int
+
+
+@dataclass(frozen=True, slots=True)
+class Film:
+    banks: int
+    frames: int
+    fields: int
+    hold_fields: int
+    seconds: int
+    field_milli: int
+    facts: Facts
+    keys: tuple[Key, ...] = (Key(bank=0, offset=0, frame=0, field=0),)
+    menu: bool = False
+
+
 def write_header(
-    path: Path,
-    *,
-    banks: int,
-    frame_count: int,
-    field_count: int,
-    hold_fields: int,
-    first_bank_symbol: str,
-    keys: tuple[Key, ...] = (Key(bank=0, offset=0, frame=0, field=0),),
-    menu: bool = False,
+    path: Path, film: Film, *, version: str, first_bank_symbol: str = FIRST_BANK_SYMBOL
 ) -> None:
-    check_header(
-        frame_count=frame_count, field_count=field_count, hold_fields=hold_fields, keys=keys
-    )
+    check_header(film)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        "#ifndef FMV_MOVIE_H\n"
-        "#define FMV_MOVIE_H\n"
-        "\n"
-        f"#define MOVIE_BANKS {banks}u\n"
-        f"#define MOVIE_FRAMES {frame_count}u\n"
-        f"#define MOVIE_FIELDS {field_count}ul\n"
-        f"#define MOVIE_HOLD_FIELDS {hold_fields}u\n"
-        f"#define MOVIE_FIRST_BANK {first_bank_symbol}\n"
-        f"#define MOVIE_KEYS {len(keys)}u\n"
-        f"#define MOVIE_KEY_TABLE {_key_table(keys, first_bank_symbol)}\n"
-        f"#define MOVIE_MENU {int(menu)}u\n"
-        "\n"
-        "#endif\n"
-    )
+    lines = [
+        "#ifndef FMV_MOVIE_H",
+        "#define FMV_MOVIE_H",
+        "",
+        '#include "assets.h"',
+        '#include "fmv/fmv.h"',
+        "",
+        *_version_check(version),
+        "",
+        *_figures(film, first_bank_symbol),
+        "",
+        *_tables(film, first_bank_symbol),
+        "",
+        "#endif",
+    ]
+    path.write_text("\n".join(lines) + "\n")
 
 
-def check_header(
-    *, frame_count: int, field_count: int, hold_fields: int, keys: tuple[Key, ...]
-) -> None:
-    _check_keys(keys)
-    if not 1 <= frame_count <= MAX_FRAME_INDEX:
-        msg = f"the player counts frames in 16 bits, so a film of {frame_count} cannot play"
+def _version_check(version: str) -> list[str]:
+    major, minor, *_ = version.split(".")
+    return [
+        f"#if FMV_VERSION_MAJOR != {major} || FMV_VERSION_MINOR != {minor}",
+        f"#error this film was baked by smsggmedia {major}.{minor} and the fmv library beside it "
+        "is another version, bake the film again",
+        "#endif",
+    ]
+
+
+def _figures(film: Film, first_bank_symbol: str) -> list[str]:
+    return [
+        f"#define MOVIE_BANKS {film.banks}u",
+        f"#define MOVIE_FRAMES {film.frames}u",
+        f"#define MOVIE_FIELDS {film.fields}ul",
+        f"#define MOVIE_HOLD_FIELDS {film.hold_fields}u",
+        f"#define MOVIE_FIRST_BANK {first_bank_symbol}",
+        f"#define MOVIE_KEYS {len(film.keys)}u",
+        f"#define MOVIE_MENU {int(film.menu)}u",
+    ]
+
+
+def _tables(film: Film, first_bank_symbol: str) -> list[str]:
+    rows = _key_table(film.keys, first_bank_symbol)
+    facts = ", ".join(f"{value}u" for value in astuple(film.facts))
+    return [
+        f"static const fmv_key movie_keys[MOVIE_KEYS] = {rows};",
+        "",
+        "static const fmv_movie movie = {",
+        "    movie_keys, MOVIE_FIELDS, MOVIE_FRAMES, MOVIE_HOLD_FIELDS,",
+        f"    {film.seconds}u, {film.field_milli}u, MOVIE_KEYS, MOVIE_FIRST_BANK,",
+        "    MOVIE_BANKS, MOVIE_MENU,",
+        f"    {{{facts}}},",
+        "};",
+    ]
+
+
+def check_header(film: Film) -> None:
+    _check_keys(film.keys)
+    if not 1 <= film.frames <= MAX_FRAME_INDEX:
+        msg = f"the player counts frames in 16 bits, so a film of {film.frames} cannot play"
         raise ValueError(msg)
-    if field_count < 1:
+    if film.fields < 1:
         msg = "a film needs at least one field"
         raise ValueError(msg)
-    if not 1 <= hold_fields <= MAX_HOLD_FIELDS:
-        msg = f"the player counts the hold in 16 bits, so {hold_fields} fields cannot be held"
+    if not 1 <= film.hold_fields <= MAX_HOLD_FIELDS:
+        msg = f"the player counts the hold in 16 bits, so {film.hold_fields} fields cannot be held"
         raise ValueError(msg)
 
 
@@ -97,45 +150,20 @@ def nearest_rank(values: list[int], share: float) -> int:
     return ordered[max(0, math.ceil(share * len(ordered)) - 1)]
 
 
-def clear(*, assets: Path, generated: Path) -> None:
-    for path in (
-        assets / FILM,
-        assets / (FILM + STAGED),
-        generated / HEADER,
-        generated / (HEADER + STAGED),
-    ):
+def clear(folder: Path) -> None:
+    for path in (folder / ASSETS / FILM, folder / HEADER):
         path.unlink(missing_ok=True)
+        path.with_name(path.name + STAGED).unlink(missing_ok=True)
 
 
-def publish(
-    *,
-    assets: Path,
-    generated: Path,
-    blob: bytes,
-    banks: int,
-    frame_count: int,
-    field_count: int,
-    hold_fields: int,
-    keys: tuple[Key, ...] = (Key(bank=0, offset=0, frame=0, field=0),),
-    menu: bool = False,
-) -> None:
-    clear(assets=assets, generated=generated)
-    check_header(
-        frame_count=frame_count, field_count=field_count, hold_fields=hold_fields, keys=keys
-    )
+def publish(*, folder: Path, blob: bytes, film: Film, version: str) -> None:
+    clear(folder)
+    check_header(film)
+    assets = folder / ASSETS
     assets.mkdir(parents=True, exist_ok=True)
-    film = assets / (FILM + STAGED)
-    film.write_bytes(blob)
-    header = generated / (HEADER + STAGED)
-    write_header(
-        header,
-        banks=banks,
-        frame_count=frame_count,
-        field_count=field_count,
-        hold_fields=hold_fields,
-        first_bank_symbol=FIRST_BANK_SYMBOL,
-        keys=keys,
-        menu=menu,
-    )
-    header.replace(generated / HEADER)
-    film.replace(assets / FILM)
+    staged = assets / (FILM + STAGED)
+    staged.write_bytes(blob)
+    header = folder / (HEADER + STAGED)
+    write_header(header, film, version=version)
+    header.replace(folder / HEADER)
+    staged.replace(assets / FILM)

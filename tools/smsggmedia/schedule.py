@@ -1,14 +1,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Final
 
 import numpy as np
 import numpy.typing as npt
 
-from smsggmedia import bake, console, stream
-
-FIELD_HZ: Final = console.NTSC_FIELD_HZ
+from smsggmedia import bake, stream
 
 
 @dataclass(slots=True)
@@ -21,12 +18,12 @@ class Schedule:
     keys: list[int] = field(default_factory=list)
 
 
-def field_of(index: int, *, fps: float) -> float:
-    return index * FIELD_HZ / fps
+def field_of(index: int, *, fps: float, field_hz: float) -> float:
+    return index * field_hz / fps
 
 
-def due_at(position: int, *, fps: float, slot: int) -> int:
-    return round((position + slot - 1) * fps / FIELD_HZ)
+def due_at(position: int, *, fps: float, slot: int, field_hz: float) -> int:
+    return round((position + slot - 1) * fps / field_hz)
 
 
 def by_clock(
@@ -39,9 +36,10 @@ def by_clock(
     keyframe_every: float = 0.0,
 ) -> Schedule:
     _check(decoded, slot=slot)
+    field_hz = encoder.system.timing.field_hz
     result = Schedule()
     position = 0
-    pick = min(due_at(position, fps=fps, slot=slot), len(decoded) - 1)
+    pick = min(due_at(position, fps=fps, slot=slot, field_hz=field_hz), len(decoded) - 1)
     while pick < len(decoded):
         chunks = _encode(encoder, result, decoded, pick=pick, fps=fps, every=keyframe_every)
         shown = stream.pace(chunks, fields=slot) if pace else chunks
@@ -50,9 +48,9 @@ def by_clock(
         completed = position + len(shown) - 1 - result.lead
         result.frames.append(shown)
         result.picks.append(pick)
-        result.lags.append((completed - field_of(pick, fps=fps)) / FIELD_HZ)
+        result.lags.append((completed - field_of(pick, fps=fps, field_hz=field_hz)) / field_hz)
         position += len(shown)
-        pick = max(pick + 1, due_at(position - result.lead, fps=fps, slot=slot))
+        pick = max(pick + 1, due_at(position - result.lead, fps=fps, slot=slot, field_hz=field_hz))
     result.unshown_tail = len(decoded) - 1 - result.picks[-1]
     return result
 

@@ -1,10 +1,12 @@
 import pytest
+from fmvcore.request import BadRequestError
 from fmvcore.testing import seeded
 
-from smsggmedia import cartridge, flags, frames, limits, scout, target
+from smsggmedia import flags, frames, limits, scout
 
 FAKE = seeded()
 FILM = FAKE.file_name(extension="mp4")
+PAL_BUDGET = 2150
 
 
 def refusal_code(parser, argv: list[str]) -> int | str | None:
@@ -41,88 +43,103 @@ class TestTheWindowFlags:
         parser = flags.build_parser()
 
         # Act
-        args = parser.parse_args([FILM, "--duration", "0.017"])
+        args = parser.parse_args([FILM, "--duration", "0.0202"])
 
         # Assert
-        assert args.duration == 0.017
+        assert args.duration == 0.0202
 
 
-class TestTheWindowInsideTheSource:
-    def test_a_start_past_the_end_is_refused_by_name(self):
+def settled(*argv: str):
+    return flags.settle(flags.build_parser().parse_args([FILM, *argv]))
+
+
+class TestTheBudget:
+    @pytest.mark.parametrize(
+        ("system", "budget", "needs"),
+        [("gg", "131", "132 to 1900"), ("sms", "1901", "68 to 1900")],
+    )
+    def test_a_budget_the_field_cannot_use_is_refused_by_name(self, system, budget, needs):
         # Arrange
-        source_seconds = 12.5
+        argv = ["--target", system, "--budget", budget]
 
         # Act
-        with pytest.raises(ValueError) as refused:
-            cartridge.window_seconds(start=12.5, duration=None, source_seconds=source_seconds)
+        with pytest.raises(BadRequestError) as refused:
+            settled(*argv)
 
         # Assert
-        assert str(refused.value) == "--start 12.5 s is past the end of a 12.5 s source"
+        assert f"--budget {budget} is outside {needs}" in str(refused.value)
 
-    def test_without_a_duration_the_rest_of_the_source_is_wanted(self):
+    @pytest.mark.parametrize(("system", "budget"), [("gg", 132), ("sms", 68), ("sms", 1900)])
+    def test_a_budget_at_either_end_is_accepted(self, system, budget):
         # Arrange
-        source_seconds = 12.5
+        argv = ["--target", system, "--budget", str(budget)]
 
         # Act
-        wanted = cartridge.window_seconds(start=2.5, duration=None, source_seconds=source_seconds)
+        args = settled(*argv)
 
         # Assert
-        assert wanted == 10.0
+        assert args.budget == budget
 
-    def test_a_named_duration_is_kept(self):
+    def test_a_longer_field_writes_more_by_default(self):
         # Arrange
-        source_seconds = 12.5
+        ntsc = settled()
 
         # Act
-        wanted = cartridge.window_seconds(start=2.5, duration=4.0, source_seconds=source_seconds)
+        pal = settled("--region", "pal")
 
         # Assert
-        assert wanted == 4.0
+        assert (ntsc.budget, pal.budget) == (limits.DEFAULT_BUDGET, PAL_BUDGET)
 
-    def test_a_duration_past_the_end_of_the_source_is_cut_to_it(self):
+    def test_a_budget_past_any_field_is_refused_by_the_parser(self):
         # Arrange
-        source_seconds = 12.5
+        parser = flags.build_parser()
 
         # Act
-        wanted = cartridge.window_seconds(start=10.5, duration=6.0, source_seconds=source_seconds)
+        code = refusal_code(parser, [FILM, "--budget", "99999"])
 
         # Assert
-        assert wanted == 2.0
+        assert code == 2
 
 
-class TestTheBudgetFloor:
-    def test_a_game_gear_budget_below_two_closing_runs_is_refused_by_name(self):
+class TestTheRegion:
+    def test_a_pal_master_system_draws_fifty_fields_a_second(self):
         # Arrange
-        budget = 131
+        argv = ["--region", "pal"]
 
         # Act
-        with pytest.raises(ValueError) as refused:
-            cartridge.check_budget(budget=budget, system=target.GAME_GEAR)
+        args = settled(*argv)
+
+        # Assert
+        assert args.target.timing.field_hz == pytest.approx(49.70, abs=0.005)
+
+    def test_a_pal_game_gear_is_refused(self):
+        # Arrange
+        argv = ["--target", "gg", "--region", "pal"]
+
+        # Act
+        with pytest.raises(BadRequestError) as refused:
+            settled(*argv)
 
         # Assert
         assert str(refused.value) == (
-            "--budget 131 is below the 132 bytes a Game Gear field needs for its closing run"
+            "the Game Gear runs at 60 fields a second everywhere, so it has no pal"
         )
 
-    def test_a_game_gear_budget_of_two_closing_runs_is_accepted(self):
+
+class TestTheCartridgeRoom:
+    @pytest.mark.parametrize(
+        ("argv", "banks"),
+        [([], 62), (["--base-bank", "20"], 44), (["--base-bank", "20", "--max-banks", "60"], 44)],
+    )
+    def test_the_film_may_fill_what_follows_its_first_bank(self, argv, banks):
         # Arrange
-        budget = 132
+        given = list(argv)
 
         # Act
-        cartridge.check_budget(budget=budget, system=target.GAME_GEAR)
+        args = settled(*given)
 
         # Assert
-        assert limits.budget_floor(target.GAME_GEAR) == budget
-
-    def test_the_same_budget_is_enough_for_a_master_system(self):
-        # Arrange
-        budget = 68
-
-        # Act
-        cartridge.check_budget(budget=budget, system=target.MASTER_SYSTEM)
-
-        # Assert
-        assert limits.budget_floor(target.MASTER_SYSTEM) == budget
+        assert args.max_banks == banks
 
 
 class TestTheScalerFlag:
@@ -158,28 +175,6 @@ class TestTheScalerFlag:
 
         # Assert
         assert str(refused.value).startswith("scaler 'area,crop' is not one of area, bicubic")
-
-
-class TestTheBudgetFlag:
-    def test_a_budget_past_the_measured_field_is_refused(self):
-        # Arrange
-        parser = flags.build_parser()
-
-        # Act
-        code = refusal_code(parser, [FILM, "--budget", "1901"])
-
-        # Assert
-        assert code == 2
-
-    def test_the_measured_field_is_accepted(self):
-        # Arrange
-        parser = flags.build_parser()
-
-        # Act
-        args = parser.parse_args([FILM, "--budget", "1900"])
-
-        # Assert
-        assert args.budget == 1900
 
 
 class TestTheSourceCeiling:
@@ -355,23 +350,3 @@ class TestTheMenuFlag:
 
         # Assert
         assert "lowers picture quality" in " ".join(text.split())
-
-    def test_a_bake_with_the_menu_warns_about_the_colours_it_keeps(self, capsys):
-        # Arrange
-        args = flags.build_parser().parse_args([FILM, "--menu"])
-
-        # Act
-        cartridge._announce_menu(args)
-
-        # Assert
-        assert capsys.readouterr().err == cartridge.MENU_WARNING + "\n"
-
-    def test_a_bake_without_it_says_nothing(self, capsys):
-        # Arrange
-        args = flags.build_parser().parse_args([FILM])
-
-        # Act
-        cartridge._announce_menu(args)
-
-        # Assert
-        assert capsys.readouterr().err == ""
