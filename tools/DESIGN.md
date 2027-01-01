@@ -186,7 +186,12 @@ a third and a thirteenth of the Master System's on the same film, 2.8 times
 lower on the synthetic clip and 13.1 on the cartoon, because its 4096 colours
 sit far closer to the source. The film's sound adds about half a bank a second
 on either console and leaves the displayed error unchanged, which is why the
-cartoon's Master System ceiling is 4 banks a second.
+cartoon's Master System ceiling is 4.5 banks a second.
+
+A ceiling is measured with the ffmpeg that CI installs. Two releases of
+ffmpeg round the same film differently, and the baker follows the pixels: the
+two-second cartoon takes 7.8 banks with ffmpeg 9.1 and 8.5 with 8.0.1, while
+x86 and Arm give the same bytes from the same release.
 
 ### [`smsggmedia/bakereport.py`](smsggmedia/bakereport.py)
 
