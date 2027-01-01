@@ -599,6 +599,8 @@ make timing TARGET=gg
 | [`tools/DESIGN.md`](tools/DESIGN.md) | ベイカーの各モジュール、スクリプト、テストがなぜその形なのかと、その裏付けとなる測定 |
 | [`CHANGELOG.md`](CHANGELOG.md) | 試したこと、測定したこと、却下したことと、それぞれの失敗のコスト |
 | [`RELEASES.md`](RELEASES.md) | コミットの件名から生成したバージョン履歴 |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | 問題の報告、環境の準備、変更の送り方 |
+| [`SECURITY.md`](SECURITY.md) | セキュリティ上の問題を非公開で報告する方法 |
 | [`Dockerfile`](Dockerfile) | ツールチェーンのイメージ。devkitSMSはコミットとアーカイブのSHA-256で固定 |
 | [`tools/clips.manifest.json`](tools/clips.manifest.json) | 回帰用の映像の識別情報、クレジット、ライセンス。映像そのものは含みません |
 

@@ -596,6 +596,8 @@ make timing TARGET=gg
 | [`tools/DESIGN.md`](tools/DESIGN.md) | 每个烘焙器模块、脚本和测试为何如此设计，以及背后的测量数据 |
 | [`CHANGELOG.md`](CHANGELOG.md) | 尝试过、测量过和否决过什么，以及每次失败的代价 |
 | [`RELEASES.md`](RELEASES.md) | 版本历史，由提交标题生成 |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | 如何报告问题、搭建环境和提交修改 |
+| [`SECURITY.md`](SECURITY.md) | 如何私下报告安全问题 |
 | [`Dockerfile`](Dockerfile) | 工具链镜像，devkitSMS 按提交和归档文件的 SHA-256 固定 |
 | [`tools/clips.manifest.json`](tools/clips.manifest.json) | 回归影片：身份、署名和许可证，从不包含影片本身 |
 

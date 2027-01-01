@@ -596,6 +596,8 @@ make timing TARGET=gg
 | [`tools/DESIGN.md`](tools/DESIGN.md) | 每個烘焙器模組、腳本及測試為何如此設計，以及背後的量度 |
 | [`CHANGELOG.md`](CHANGELOG.md) | 嘗試過、量度過及否決了甚麼，以及每次失敗的代價 |
 | [`RELEASES.md`](RELEASES.md) | 版本歷史，由提交標題生成 |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | 如何報告問題、設定環境及提交修改 |
+| [`SECURITY.md`](SECURITY.md) | 如何私下報告保安問題 |
 | [`Dockerfile`](Dockerfile) | 工具鏈映像，devkitSMS 以 commit 及封存檔的 SHA-256 固定 |
 | [`tools/clips.manifest.json`](tools/clips.manifest.json) | 回歸測試影片：身分、鳴謝及授權，從不包含影片本身 |
 
