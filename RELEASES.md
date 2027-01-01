@@ -1,3 +1,33 @@
+# [2.0.0](https://github.com/gufranco/smsgg-media-player/compare/v1.3.0...v2.0.0) (2027-01-01)
+
+
+* feat!: match every control, flag and screen ([1089e79](https://github.com/gufranco/smsgg-media-player/commit/1089e79acf3cadf8faf8a0a89e6595de1544f059))
+
+
+### Bug Fixes
+
+* **example:** open on the title and wait for 1 ([70f3deb](https://github.com/gufranco/smsgg-media-player/commit/70f3debe53b1a38c2a3917d861a003107085863f))
+* **picture:** resend a tile refused for its dots ([f8b099a](https://github.com/gufranco/smsgg-media-player/commit/f8b099afec6ede3c7b5fdc57c8bd946dc6bffca0))
+
+
+### Features
+
+* **sound:** play the film's sound as samples ([60ba331](https://github.com/gufranco/smsgg-media-player/commit/60ba3311f66bbf906e65a66b14d22b8063a4b96d))
+
+
+### BREAKING CHANGES
+
+* the cartridge is named after the film, build/<film>.sms
+or .gg, unless --output says otherwise. --assets and --generated give
+way to --build-dir. Exit codes are 0 done, 2 a bad request, 3 a film
+that does not fit, 4 a console limit broken and 5 a tool that failed.
+The figures print as text, and as JSON only through --report. fmv/fmv.h
+replaces fmv/mediaplayer.h, fmv/osd.h and fmv/glyph.h, and fmv_play
+replaces the fmv_movie calls.
+* **sound:** a film baked for an earlier player is refused, so bake
+it again. A game that plays a film calls fmv_movie_rest once a field,
+where it called SMS_waitForVBlank.
+
 # [1.3.0](https://github.com/gufranco/smsgg-media-player/compare/v1.2.2...v1.3.0) (2026-12-30)
 
 
